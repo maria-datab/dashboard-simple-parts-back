@@ -1,2 +1,5 @@
-rhino-independent-code/output/*.dxf
-rhino-independent-code/output/metadata/*.dxf
+/output/*.dxf
+/output/metadata/*.dxf
+
+# Pipenv / virtualenv
+.venv/

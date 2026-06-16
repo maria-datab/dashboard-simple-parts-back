@@ -9,7 +9,8 @@ following it in the XData stream.
 
 Usage:
     1) Set INPUT_DXF, OUTPUT_DIR and other values in SETTINGS.
-    2) Run: python clientInputTransform_metadata.py
+    2) From repo root: pipenv install && pipenv run export
+       Or from this folder: pipenv run python main.py
 
 OUTPUT_DIR must already exist.
 """
