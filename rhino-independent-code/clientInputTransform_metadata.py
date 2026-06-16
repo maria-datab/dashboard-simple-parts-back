@@ -244,7 +244,12 @@ def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
             continue
 
         metadata = read_curve_metadata(entity)
-
+        metadata = read_curve_metadata(entity)
+        print(
+            "handle={} type={} metadata={}".format(
+                entity.dxf.handle, entity.dxftype(), metadata
+            )
+        )
         curves.append({
             "id": str(entity.dxf.handle),
             "export_primitives": export_primitives,
