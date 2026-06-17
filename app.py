@@ -1,8 +1,10 @@
+import io
 import json
 import os
+import zipfile
 from uuid import uuid4
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from llm import parse_material
 from main import DEFAULT_TOLERANCE, MATERIAL_TO_EXPORT, run
@@ -58,6 +60,22 @@ def get_file(job_id, filename):
         os.path.join(JOBS_DIR, job_id, "output"),
         filename,
     )
+
+
+@app.get("/api/jobs/<job_id>/download")
+def download_job(job_id):
+    output_dir = os.path.join(JOBS_DIR, job_id, "output")
+    if not os.path.isdir(output_dir):
+        return jsonify({"error": "Job not found"}), 404
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in os.listdir(output_dir):
+            path = os.path.join(output_dir, name)
+            if os.path.isfile(path):
+                zf.write(path, name)
+    buf.seek(0)
+    return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="export.zip")
 
 
 if __name__ == "__main__":
