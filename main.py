@@ -245,7 +245,6 @@ def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
             continue
 
         metadata = read_curve_metadata(entity)
-        metadata = read_curve_metadata(entity)
         print(
             "handle={} type={} metadata={}".format(
                 entity.dxf.handle, entity.dxftype(), metadata
@@ -297,7 +296,7 @@ def export_two_layer_dxf(filepath, export_primitives, tolerance):
     return "OK_CUSTOM_DXF_WRITER" if success else "FAILED"
 
 
-def run(input_path, output_dir, material_filter, tolerance):
+def run(input_path, output_dir, material_filter, tolerance, metadata_overrides=None, default_material=None):
     if not os.path.isfile(input_path):
         print("Input file not found: {}".format(input_path))
         return 1
@@ -317,7 +316,12 @@ def run(input_path, output_dir, material_filter, tolerance):
 
     for curve in curves:
         curve_id = curve["id"]
-        nr, mat, anz = curve["nr"], curve["mat"], curve["anz"]
+        ov = (metadata_overrides or {}).get(curve_id, {})
+        nr = ov.get("nr") or curve["nr"]
+        mat = ov.get("mat") or curve["mat"]
+        anz = curve["anz"]
+        if not mat and default_material:
+            mat = default_material
         meta_str = "Nr={} | Anz={} | Mat={}".format(nr, anz, mat)
 
         name = safe_filename(nr)

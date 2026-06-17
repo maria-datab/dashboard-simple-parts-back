@@ -1,8 +1,10 @@
+import json
 import os
 from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_from_directory
 
+from llm import parse_material
 from main import DEFAULT_TOLERANCE, MATERIAL_TO_EXPORT, run
 
 app = Flask(__name__)
@@ -18,11 +20,27 @@ def process():
 
     request.files["file"].save(os.path.join(job_dir, "input.dxf"))
 
+    export_material = request.form.get("exportMaterial") or MATERIAL_TO_EXPORT
+    overrides = json.loads(request.form.get("metadataOverrides") or "{}")
+    material_text = request.form.get("materialText")
+    default_material = None
+
+    if material_text:
+        known = list({v["mat"] for v in overrides.values() if v.get("mat")})
+        default_material = parse_material(material_text, known)
+        if not export_material or export_material == material_text:
+            export_material = default_material
+        for handle, ov in overrides.items():
+            if not ov.get("mat"):
+                ov["mat"] = default_material
+
     run(
         os.path.join(job_dir, "input.dxf"),
         output_dir,
-        MATERIAL_TO_EXPORT,
+        export_material,
         DEFAULT_TOLERANCE,
+        metadata_overrides=overrides,
+        default_material=default_material,
     )
 
     files = os.listdir(output_dir)

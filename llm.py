@@ -136,3 +136,12 @@ class BoxCommandParser:
         )
 
         return _call_claude_json(self.client, formatted_prompt)
+
+
+def parse_material(user_text: str, known_materials: list | None = None) -> str:
+    client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    template = _load_prompt_from_file("base-prompt.md", "MATERIAL_PARSE_PROMPT")
+    prompt = template.replace("{user_text}", user_text).replace(
+        "{known_materials}", json.dumps(known_materials or [])
+    )
+    return _call_claude_json(client, prompt)["material"]
