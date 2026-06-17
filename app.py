@@ -46,6 +46,7 @@ def process():
     files = os.listdir(output_dir)
     return jsonify({
         "jobId": job_id,
+        "exportMaterial": export_material,
         "dxfFiles": [f for f in files if f.lower().endswith(".dxf")],
         "csvFiles": [f for f in files if f.lower().endswith(".csv")],
     })
