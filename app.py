@@ -30,8 +30,6 @@ def process():
     if material_text:
         known = list({v["mat"] for v in overrides.values() if v.get("mat")})
         default_material = parse_material(material_text, known)
-        if not export_material or export_material == material_text:
-            export_material = default_material
         for handle, ov in overrides.items():
             if not ov.get("mat"):
                 ov["mat"] = default_material
