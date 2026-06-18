@@ -319,7 +319,7 @@ def run(input_path, output_dir, material_filter, tolerance, metadata_overrides=N
         ov = (metadata_overrides or {}).get(curve_id, {})
         nr = ov.get("nr") or curve["nr"]
         mat = ov.get("mat") or curve["mat"]
-        anz = curve["anz"]
+        anz = ov.get("anz") or curve["anz"]
         if not mat and default_material:
             mat = default_material
         meta_str = "Nr={} | Anz={} | Mat={}".format(nr, anz, mat)
