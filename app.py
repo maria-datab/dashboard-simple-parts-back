@@ -6,11 +6,24 @@ from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
-from llm import parse_material
+from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, MATERIAL_TO_EXPORT, run
 
 app = Flask(__name__)
 JOBS_DIR = os.path.join(os.path.dirname(__file__), "tmp", "jobs")
+
+
+@app.post("/api/chat")
+def chat():
+    body = request.get_json(silent=True) or {}
+    return jsonify(
+        parse_chat_intent(
+            body.get("message", ""),
+            body.get("chatStep", "idle"),
+            body.get("parts", []),
+            body.get("knownMaterials"),
+        )
+    )
 
 
 @app.post("/api/process")
