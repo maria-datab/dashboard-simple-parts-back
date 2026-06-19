@@ -65,7 +65,7 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 | `app.py` | **Flask HTTP layer.** `POST /api/chat` classifies chat messages via `parse_chat_intent()`. `POST /api/process` creates a UUID job folder, saves the uploaded DXF, parses form fields, optionally calls `parse_material()` when the user typed a material answer, runs `main.run()`, returns file lists and `jobId`. |
 | `main.py` | **Core export pipeline.** Reads closed curves from a DXF with `ezdxf`, extracts Nr/Mat/Anz from XData, merges chat overrides, filters by export material, writes one DXF per unit (`{Nr}_{1}.dxf`, `{Nr}_{2}.dxf`, …) on CNC layers `OUTSIDE_MASS_T201_Z10` and `OUTSIDE_MASS_FINAL_T202_ZM02`, and emits three semicolon-delimited CSV reports. Can also run standalone via `pipenv run export` using `INPUT_DXF` / `OUTPUT_DIR` at the top of the file. |
 | `dxf_writer.py` | **Low-level DXF writer** (AC1015, ASCII). Builds HEADER, TABLES, BLOCKS, ENTITIES from primitive tuples (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE3D`). Used by `main.export_two_layer_dxf()` to duplicate geometry on rough + final layers. No dependency on Rhino or ezdxf for writing. |
-| `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` and `parse_chat_intent()` are used by the Simple Parts upload flow. Also defines `CSVAnalyzer`, `analyze_image()`, and `BoxCommandParser` for other workflows (not used by the current upload flow). |
+| `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` and `parse_chat_intent()` are used by the Simple Parts upload flow. |
 | `config.py` | Loads `.env` via `python-dotenv`; exposes `ANTHROPIC_API_KEY`. |
 
 ### Root — configuration & dependencies
@@ -83,7 +83,6 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 |------|------|
 | `prompts/material-parse-prompt.md` | **`MATERIAL_PARSE_PROMPT`** — used by `llm.parse_material()` to turn user text (e.g. “3 schicht”) into canonical material JSON `{ "material": "3-Schicht" }`. |
 | `prompts/chat-intent-prompt.md` | **`CHAT_INTENT_PROMPT`** — used by `llm.parse_chat_intent()` to classify chat messages (process yes/no, part metadata edits). |
-| `prompts/analysis-prompt.md` | **`ANALYSIS_PROMPT`** — for `CSVAnalyzer` (legacy / alternate workflow; not in repo unless needed). |
 
 ### `-aux/` (Rhino & legacy tooling)
 
