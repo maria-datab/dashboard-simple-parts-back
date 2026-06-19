@@ -56,7 +56,7 @@ class CSVAnalyzer:
             raise ValueError("ANTHROPIC_API_KEY is not set")
 
         self.client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
-        self.prompt_template = _load_prompt_from_file("base-prompt.md", "ANALYSIS_PROMPT")
+        self.prompt_template = _load_prompt_from_file("analysis-prompt.md", "ANALYSIS_PROMPT")
         self.output_schema = _load_output_schema()
 
     def analyze(self, csv_text: str) -> Dict[str, Any]:
@@ -140,8 +140,25 @@ class BoxCommandParser:
 
 def parse_material(user_text: str, known_materials: list | None = None) -> str:
     client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
-    template = _load_prompt_from_file("base-prompt.md", "MATERIAL_PARSE_PROMPT")
+    template = _load_prompt_from_file("material-parse-prompt.md", "MATERIAL_PARSE_PROMPT")
     prompt = template.replace("{user_text}", user_text).replace(
         "{known_materials}", json.dumps(known_materials or [])
     )
     return _call_claude_json(client, prompt)["material"]
+
+
+def parse_chat_intent(
+    user_message: str,
+    chat_step: str,
+    parts: list,
+    known_materials: list | None = None,
+) -> Dict[str, Any]:
+    client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    template = _load_prompt_from_file("chat-intent-prompt.md", "CHAT_INTENT_PROMPT")
+    prompt = (
+        template.replace("{user_message}", user_message)
+        .replace("{chat_step}", chat_step)
+        .replace("{parts}", json.dumps(parts))
+        .replace("{known_materials}", json.dumps(known_materials or []))
+    )
+    return _call_claude_json(client, prompt)

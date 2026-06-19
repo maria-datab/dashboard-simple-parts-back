@@ -1,4 +1,4 @@
-# Simple Parts prompts
+# Material parse prompt
 
 MATERIAL_PARSE_PROMPT = """
 You normalize a user's free-text material answer for CNC DXF export.

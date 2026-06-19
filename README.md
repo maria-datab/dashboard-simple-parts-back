@@ -22,6 +22,7 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 ```
 app.py (Flask)
+  ├── POST /api/chat     → llm.parse_chat_intent()
   ├── POST /api/process  → save job → llm.parse_material() (optional) → main.run()
   ├── GET  /api/jobs/<id>/files/<name>  → single output file
   └── GET  /api/jobs/<id>/download      → ZIP of all outputs
@@ -39,6 +40,7 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 
 | Method | Path | Description |
 |--------|------|-------------|
+| `POST` | `/api/chat` | JSON body: `message`, `chatStep`, `parts`, `knownMaterials` → intent JSON (`process_yes`, `process_no`, `modify`, `other`) |
 | `POST` | `/api/process` | Multipart form: `file` (DXF), `exportMaterial`, `metadataOverrides` (JSON map handle → `{nr, mat}`), optional `materialText` |
 | `GET` | `/api/jobs/<jobId>/files/<filename>` | Download one exported file |
 | `GET` | `/api/jobs/<jobId>/download` | Download `export.zip` (all outputs) |
@@ -60,10 +62,10 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 
 | File | Role |
 |------|------|
-| `app.py` | **Flask HTTP layer.** Creates a UUID job folder, saves the uploaded DXF, parses form fields, optionally calls `parse_material()` when the user typed a material answer, runs `main.run()`, returns file lists and `jobId`. |
+| `app.py` | **Flask HTTP layer.** `POST /api/chat` classifies chat messages via `parse_chat_intent()`. `POST /api/process` creates a UUID job folder, saves the uploaded DXF, parses form fields, optionally calls `parse_material()` when the user typed a material answer, runs `main.run()`, returns file lists and `jobId`. |
 | `main.py` | **Core export pipeline.** Reads closed curves from a DXF with `ezdxf`, extracts Nr/Mat/Anz from XData, merges chat overrides, filters by export material, writes one DXF per unit (`{Nr}_{1}.dxf`, `{Nr}_{2}.dxf`, …) on CNC layers `OUTSIDE_MASS_T201_Z10` and `OUTSIDE_MASS_FINAL_T202_ZM02`, and emits three semicolon-delimited CSV reports. Can also run standalone via `pipenv run export` using `INPUT_DXF` / `OUTPUT_DIR` at the top of the file. |
 | `dxf_writer.py` | **Low-level DXF writer** (AC1015, ASCII). Builds HEADER, TABLES, BLOCKS, ENTITIES from primitive tuples (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE3D`). Used by `main.export_two_layer_dxf()` to duplicate geometry on rough + final layers. No dependency on Rhino or ezdxf for writing. |
-| `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` normalizes free-text material answers to a canonical string (used by `app.py`). Also defines `CSVAnalyzer`, `analyze_image()`, and `BoxCommandParser` for other workflows (not used by the current Simple Parts upload flow). |
+| `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` and `parse_chat_intent()` are used by the Simple Parts upload flow. Also defines `CSVAnalyzer`, `analyze_image()`, and `BoxCommandParser` for other workflows (not used by the current upload flow). |
 | `config.py` | Loads `.env` via `python-dotenv`; exposes `ANTHROPIC_API_KEY`. |
 
 ### Root — configuration & dependencies
@@ -79,7 +81,9 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 
 | File | Role |
 |------|------|
-| `prompts/base-prompt.md` | Prompt templates as Python-style triple-quoted strings. **`MATERIAL_PARSE_PROMPT`** is extracted by `llm.parse_material()` to turn user text (e.g. “3 schicht”) into a canonical material JSON `{ "material": "3-Schicht" }`. Also contains `ANALYSIS_PROMPT` for `CSVAnalyzer` (legacy / alternate workflow). |
+| `prompts/material-parse-prompt.md` | **`MATERIAL_PARSE_PROMPT`** — used by `llm.parse_material()` to turn user text (e.g. “3 schicht”) into canonical material JSON `{ "material": "3-Schicht" }`. |
+| `prompts/chat-intent-prompt.md` | **`CHAT_INTENT_PROMPT`** — used by `llm.parse_chat_intent()` to classify chat messages (process yes/no, part metadata edits). |
+| `prompts/analysis-prompt.md` | **`ANALYSIS_PROMPT`** — for `CSVAnalyzer` (legacy / alternate workflow; not in repo unless needed). |
 
 ### `-aux/` (Rhino & legacy tooling)
 
