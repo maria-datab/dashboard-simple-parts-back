@@ -20,8 +20,6 @@ import re
 import csv
 import math
 import sys
-import zipfile
-
 from dxf_writer import point3d, point3d_distance_to, write_primitives_to_dxf
 
 # ------------------------------------------------------------
@@ -285,7 +283,7 @@ CSV_HEADERS_WARNINGS = [
 ]
 
 
-def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, layer_final):
+def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, layer_final, material):
     if os.path.exists(filepath):
         try:
             os.remove(filepath)
@@ -296,6 +294,7 @@ def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, la
         filepath,
         [(export_primitives, layer_rough), (export_primitives, layer_final)],
         tol=tolerance,
+        material=material,
     )
 
     return "OK_CUSTOM_DXF_WRITER" if success else "FAILED"
@@ -394,6 +393,7 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
                     tolerance,
                     layer_rough,
                     layer_final,
+                    item["mat"],
                 )
 
                 exported_rows.append([
@@ -412,13 +412,6 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
         write_csv(os.path.join(mat_dir, CSV_EXPORTS), CSV_HEADERS_EXPORTS, exported_rows)
         write_csv(os.path.join(mat_dir, CSV_PARTS), CSV_HEADERS_PARTS, group_parts)
         write_csv(os.path.join(mat_dir, CSV_WARNINGS), CSV_HEADERS_WARNINGS, group_warnings)
-
-        zip_path = os.path.join(export_root, group["folder"] + ".zip")
-        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for fname in os.listdir(mat_dir):
-                fpath = os.path.join(mat_dir, fname)
-                if os.path.isfile(fpath):
-                    zf.write(fpath, fname)
 
     print("Done.")
     print("Closed curves found: {}".format(len(curves)))

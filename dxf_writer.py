@@ -2,6 +2,25 @@
 
 import math
 import os
+import re
+
+DEFAULT_LAYER_COLOR = 5  # Blue ACI
+
+MATERIAL_LAYER_COLORS = {
+    "1-schicht": 1,  # Red
+    "2-schicht": 3,  # Green
+    "3-schicht": 5,  # Blue
+}
+
+
+def normalize_material(value):
+    if value is None:
+        return ""
+    return re.sub(r"\s+", "", str(value)).strip().lower()
+
+
+def aci_color_for_material(material):
+    return MATERIAL_LAYER_COLORS.get(normalize_material(material), DEFAULT_LAYER_COLOR)
 
 
 def point3d(x=0.0, y=0.0, z=0.0):
@@ -412,13 +431,19 @@ def dxf_sanitize_layer_name(name):
     return name or "DEFAULT"
 
 
-def write_primitives_to_dxf(path, primitive_layer_items, tol=0.01):
+def write_primitives_to_dxf(path, primitive_layer_items, tol=0.01, material=None, layer_color=None):
     """
     Write a DXF from stored primitive geometry.
 
     primitive_layer_items:
         [(primitives_list, layer_name), ...]
+
+    layer_color:
+        AutoCAD Color Index for export layers. When omitted, resolved from
+        material via MATERIAL_LAYER_COLORS, falling back to DEFAULT_LAYER_COLOR.
     """
+    if layer_color is None:
+        layer_color = aci_color_for_material(material)
     if not primitive_layer_items:
         return False
 
@@ -435,9 +460,8 @@ def write_primitives_to_dxf(path, primitive_layer_items, tol=0.01):
 
             dxf_layer_name = dxf_sanitize_layer_name(layer_name)
 
-            # Blue ACI = 5
             if dxf_layer_name not in layer_map:
-                layer_map[dxf_layer_name] = 5
+                layer_map[dxf_layer_name] = layer_color
 
             work_items.append((primitives, dxf_layer_name))
 

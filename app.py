@@ -93,7 +93,7 @@ def download_job(job_id):
         for dirpath, _, filenames in os.walk(export_root):
             for name in filenames:
                 path = os.path.join(dirpath, name)
-                arcname = os.path.relpath(path, output_dir)
+                arcname = os.path.relpath(path, export_root)
                 zf.write(path, arcname)
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="export.zip")
