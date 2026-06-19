@@ -20,6 +20,7 @@ import re
 import csv
 import math
 import sys
+import zipfile
 
 from dxf_writer import point3d, point3d_distance_to, write_primitives_to_dxf
 
@@ -27,10 +28,14 @@ from dxf_writer import point3d, point3d_distance_to, write_primitives_to_dxf
 # SETTINGS
 # ------------------------------------------------------------
 
-MATERIAL_TO_EXPORT = "3-Schicht"
+_LAYERS = ("OUTSIDE_MASS_T201_Z10", "OUTSIDE_MASS_FINAL_T202_ZM02")
 
-LAYER_ROUGH = "OUTSIDE_MASS_T201_Z10"
-LAYER_FINAL = "OUTSIDE_MASS_FINAL_T202_ZM02"
+MATERIAL_LAYERS = {
+    "1-schicht": _LAYERS,
+    "2-schicht": _LAYERS,
+    "3-schicht": _LAYERS,
+}
+DEFAULT_LAYERS = _LAYERS
 
 CSV_EXPORTS = "exported_dxf_files.csv"
 CSV_PARTS = "parts_overview.csv"
@@ -280,7 +285,7 @@ CSV_HEADERS_WARNINGS = [
 ]
 
 
-def export_two_layer_dxf(filepath, export_primitives, tolerance):
+def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, layer_final):
     if os.path.exists(filepath):
         try:
             os.remove(filepath)
@@ -289,14 +294,14 @@ def export_two_layer_dxf(filepath, export_primitives, tolerance):
 
     success = write_primitives_to_dxf(
         filepath,
-        [(export_primitives, LAYER_ROUGH), (export_primitives, LAYER_FINAL)],
+        [(export_primitives, layer_rough), (export_primitives, layer_final)],
         tol=tolerance,
     )
 
     return "OK_CUSTOM_DXF_WRITER" if success else "FAILED"
 
 
-def run(input_path, output_dir, material_filter, tolerance, metadata_overrides=None, default_material=None):
+def run(input_path, output_dir, tolerance, metadata_overrides=None, default_material=None):
     if not os.path.isfile(input_path):
         print("Input file not found: {}".format(input_path))
         return 1
@@ -307,12 +312,11 @@ def run(input_path, output_dir, material_filter, tolerance, metadata_overrides=N
         print("No closed curves found.")
         return 1
 
-    exported_rows = []
     parts_rows = []
     warning_rows = []
+    groups = {}
     exported_count = 0
     failed_export_count = 0
-    skipped_count = 0
 
     for curve in curves:
         curve_id = curve["id"]
@@ -347,8 +351,7 @@ def run(input_path, output_dir, material_filter, tolerance, metadata_overrides=N
 
         parts_rows.append([name, quantity, mat, curve_id, meta_str])
 
-        if normalize_material(mat) != normalize_material(material_filter):
-            skipped_count += 1
+        if not mat:
             continue
 
         if not curve["export_primitives"]:
@@ -357,45 +360,78 @@ def run(input_path, output_dir, material_filter, tolerance, metadata_overrides=N
             ])
             continue
 
-        for i in range(1, quantity + 1):
-            filename = "{}_{}.dxf".format(name, i)
-            filepath = os.path.join(output_dir, filename)
-            status = export_two_layer_dxf(filepath, curve["export_primitives"], tolerance)
+        norm = normalize_material(mat)
+        if norm not in groups:
+            groups[norm] = {
+                "folder": safe_filename(mat),
+                "layers": MATERIAL_LAYERS.get(norm, DEFAULT_LAYERS),
+                "items": [],
+            }
 
-            exported_rows.append([
-                filename, filepath, name, i, quantity, mat,
-                LAYER_ROUGH, LAYER_FINAL, status,
-            ])
+        groups[norm]["items"].append({
+            "curve_id": curve_id,
+            "name": name,
+            "quantity": quantity,
+            "mat": mat,
+            "export_primitives": curve["export_primitives"],
+        })
 
-            if status.startswith("OK"):
-                exported_count += 1
-            else:
-                failed_export_count += 1
+    export_root = os.path.join(output_dir, "Export")
 
-    csv_exports = os.path.join(output_dir, CSV_EXPORTS)
-    csv_parts = os.path.join(output_dir, CSV_PARTS)
-    csv_warnings = os.path.join(output_dir, CSV_WARNINGS)
+    for norm_key, group in groups.items():
+        layer_rough, layer_final = group["layers"]
+        mat_dir = os.path.join(export_root, group["folder"])
+        os.makedirs(mat_dir, exist_ok=True)
 
-    write_csv(csv_exports, CSV_HEADERS_EXPORTS, exported_rows)
-    write_csv(csv_parts, CSV_HEADERS_PARTS, parts_rows)
-    write_csv(csv_warnings, CSV_HEADERS_WARNINGS, warning_rows)
+        exported_rows = []
+        for item in group["items"]:
+            for i in range(1, item["quantity"] + 1):
+                filename = "{}_{}.dxf".format(item["name"], i)
+                filepath = os.path.join(mat_dir, filename)
+                status = export_two_layer_dxf(
+                    filepath,
+                    item["export_primitives"],
+                    tolerance,
+                    layer_rough,
+                    layer_final,
+                )
+
+                exported_rows.append([
+                    filename, filepath, item["name"], i, item["quantity"], item["mat"],
+                    layer_rough, layer_final, status,
+                ])
+
+                if status.startswith("OK"):
+                    exported_count += 1
+                else:
+                    failed_export_count += 1
+
+        group_parts = [r for r in parts_rows if normalize_material(r[2]) == norm_key]
+        group_warnings = [r for r in warning_rows if normalize_material(r[3]) == norm_key]
+
+        write_csv(os.path.join(mat_dir, CSV_EXPORTS), CSV_HEADERS_EXPORTS, exported_rows)
+        write_csv(os.path.join(mat_dir, CSV_PARTS), CSV_HEADERS_PARTS, group_parts)
+        write_csv(os.path.join(mat_dir, CSV_WARNINGS), CSV_HEADERS_WARNINGS, group_warnings)
+
+        zip_path = os.path.join(export_root, group["folder"] + ".zip")
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for fname in os.listdir(mat_dir):
+                fpath = os.path.join(mat_dir, fname)
+                if os.path.isfile(fpath):
+                    zf.write(fpath, fname)
 
     print("Done.")
     print("Closed curves found: {}".format(len(curves)))
+    print("Materials exported: {}".format(len(groups)))
     print("DXFs exported: {}".format(exported_count))
     print("DXFs failed: {}".format(failed_export_count))
-    print("Parts skipped because material is not '{}': {}".format(
-        material_filter, skipped_count,
-    ))
-    print("CSV export list: {}".format(csv_exports))
-    print("CSV parts overview: {}".format(csv_parts))
-    print("CSV warnings: {}".format(csv_warnings))
+    print("Export root: {}".format(export_root))
 
     return 0 if failed_export_count == 0 else 1
 
 
 def main():
-    return run(INPUT_DXF, OUTPUT_DIR, MATERIAL_TO_EXPORT, DEFAULT_TOLERANCE)
+    return run(INPUT_DXF, OUTPUT_DIR, DEFAULT_TOLERANCE)
 
 
 if __name__ == "__main__":
