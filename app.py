@@ -7,7 +7,7 @@ from uuid import uuid4
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from llm import parse_chat_intent, parse_material
-from main import DEFAULT_TOLERANCE, MATERIAL_TO_EXPORT, run
+from main import DEFAULT_TOLERANCE, run
 
 app = Flask(__name__)
 JOBS_DIR = os.path.join(os.path.dirname(__file__), "tmp", "jobs")
@@ -35,7 +35,6 @@ def process():
 
     request.files["file"].save(os.path.join(job_dir, "input.dxf"))
 
-    export_material = request.form.get("exportMaterial") or MATERIAL_TO_EXPORT
     overrides = json.loads(request.form.get("metadataOverrides") or "{}")
     material_text = request.form.get("materialText")
     default_material = None
@@ -50,18 +49,27 @@ def process():
     run(
         os.path.join(job_dir, "input.dxf"),
         output_dir,
-        export_material,
         DEFAULT_TOLERANCE,
         metadata_overrides=overrides,
         default_material=default_material,
     )
 
-    files = os.listdir(output_dir)
+    export_root = os.path.join(output_dir, "Export")
+    dxf_files = []
+    csv_files = []
+    if os.path.isdir(export_root):
+        for dirpath, _, filenames in os.walk(export_root):
+            for name in filenames:
+                rel = os.path.relpath(os.path.join(dirpath, name), output_dir)
+                if name.lower().endswith(".dxf"):
+                    dxf_files.append(rel)
+                elif name.lower().endswith(".csv"):
+                    csv_files.append(rel)
+
     return jsonify({
         "jobId": job_id,
-        "exportMaterial": export_material,
-        "dxfFiles": [f for f in files if f.lower().endswith(".dxf")],
-        "csvFiles": [f for f in files if f.lower().endswith(".csv")],
+        "dxfFiles": dxf_files,
+        "csvFiles": csv_files,
     })
 
 
@@ -76,15 +84,17 @@ def get_file(job_id, filename):
 @app.get("/api/jobs/<job_id>/download")
 def download_job(job_id):
     output_dir = os.path.join(JOBS_DIR, job_id, "output")
-    if not os.path.isdir(output_dir):
+    export_root = os.path.join(output_dir, "Export")
+    if not os.path.isdir(export_root):
         return jsonify({"error": "Job not found"}), 404
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name in os.listdir(output_dir):
-            path = os.path.join(output_dir, name)
-            if os.path.isfile(path):
-                zf.write(path, name)
+        for dirpath, _, filenames in os.walk(export_root):
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                arcname = os.path.relpath(path, export_root)
+                zf.write(path, arcname)
     buf.seek(0)
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name="export.zip")
 
