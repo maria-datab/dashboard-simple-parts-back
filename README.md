@@ -201,8 +201,14 @@ Standalone inspector for DXFs whose part metadata lives in **text labels and lay
 ### How it works
 High-level pipeline: curve detection → text collection → parsing → spatial assignment.
 
-#### 1. Collect Geometry by Layer
+#### 1. Collect Geometry by Layer & Sort
+Collecting: 
 As per reference table above.
+
+Sorting: 
+Exterior curves are sorted by descending maximum Y of their vertices, then by ascending center X as a tiebreaker. Concretely, for each curve all Greville points are sampled and the highest Y value among them is taken — this represents the topmost vertex of the shape rather than a bounding box edge. Curves are then ordered highest-first, so the topmost row is processed before lower rows. 
+
+Within curves that share a similar Y (same row), the one furthest to the left comes first. Serial text labels follow the same sort key — descending Y of the text insertion point, then ascending X — so both lists read in the same top-left to bottom-right order before any matching begins.
 
 #### 2. Assign Serial Numbers to Exterior Curves
  
@@ -212,7 +218,7 @@ For each serial text label (look like:
 "):
  
 1. Extracts an integer from the string using regex
-2. Finds the nearest **unassigned** exterior curve whose center is *at or below* the text's Y position [assigned = next((c for c in candidates if t_pt.Y >= curve_center(c).Y), None)]
+2. Finds the nearest **unassigned** exterior curve whose bounding box top Y coordinate is *at or below* the text's Y position [assigned = next(c for c in candidates if t_pt.Y >= curve_max_y(c))]
 3. Assigns that curve the serial number
 > The **Y-rule** is a spatial heuristic — text tends to sit above the part it labels. If a label is below all remaining curves, it is dropped with a `[WARN]` log.
 
