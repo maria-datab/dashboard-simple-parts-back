@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Read part metadata from DXF layers; return metadataOverrides for main.run()."""
+
+import argparse
+import json
+import math
+import re
+import sys
+
+MATERIAL = "FunderMAX"
+TOLERANCE = 0.01
+
+DEFAULT_EXTERIOR_LAYER = "ANSICHT Paneel"
+DEFAULT_SERIAL_LAYER = "ANSICHT Paneel Positionsnummer"
+DEFAULT_AMOUNT_LAYER = "ANSICHT Paneel Positionsnummer"
+DEFAULT_DRILL_LAYER = "FERTIGUNG Bohrungen"
+
+
+def _dist(a, b):
+    dx = a[0] - b[0]
+    dy = a[1] - b[1]
+    return math.sqrt(dx * dx + dy * dy)
+
+
+def _max_y(pts):
+    return max(p[1] for p in pts)
+
+
+def _top_left(pts, tol):
+    max_y = _max_y(pts)
+    top = [p for p in pts if abs(p[1] - max_y) < tol]
+    return min(top, key=lambda p: p[0])
+
+
+def _center(pts):
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5)
+
+
+def _inside(pts, x, y, tol):
+    if len(pts) < 3:
+        return False
+    inside = False
+    n = len(pts)
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    if inside:
+        return True
+    tol_sq = tol * tol
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        dx, dy = x1 - x0, y1 - y0
+        if dx == 0.0 and dy == 0.0:
+            ddx, ddy = x - x0, y - y0
+        else:
+            t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+            ddx = x - (x0 + t * dx)
+            ddy = y - (y0 + t * dy)
+        if ddx * ddx + ddy * ddy <= tol_sq:
+            return True
+    return False
+
+
+def _is_closed(entity):
+    t = entity.dxftype()
+    if t in ("CIRCLE", "ELLIPSE"):
+        return True
+    if t == "LWPOLYLINE":
+        return bool(entity.closed)
+    if t in ("POLYLINE", "POLYLINE3D"):
+        return bool(entity.is_closed)
+    return False
+
+
+def _vertices(entity, tol):
+    from ezdxf import path as ezpath
+
+    return [(float(v.x), float(v.y)) for v in ezpath.make_path(entity).flattening(distance=tol)]
+
+
+def _load_dxf(path):
+    import ezdxf
+
+    try:
+        return ezdxf.readfile(path)
+    except Exception:
+        from ezdxf.recover import readfile
+
+        doc, auditor = readfile(path)
+        if auditor.has_errors:
+            print("Warning: DXF recovered with errors in {}".format(path), file=sys.stderr)
+        return doc
+
+
+def extract_serial(txt):
+    match = re.search(r"(?<!\S)(\d+)(?!\S)", txt)
+    if match:
+        return match.group(1)
+    match = re.search(r"Pos\.?\s*(\d+)", txt)
+    if match:
+        return match.group(1)
+    return None
+
+
+def extract_serial_any(txt):
+    val = txt.strip()
+    return val if val else None
+
+
+def split_shared_layer_texts(texts):
+    amount_keywords = re.compile(r"Stk\.|Stück", re.IGNORECASE)
+    serial_texts = []
+    amount_texts = []
+    for t in texts:
+        if amount_keywords.search(t["text"]):
+            amount_texts.append(t)
+        else:
+            serial_texts.append(t)
+    return serial_texts, amount_texts
+
+
+def _separate_nested_exteriors(curves, tol):
+    outer = []
+    nested = []
+    for c in curves:
+        cx, cy = _center(c["pts"])
+        if any(
+            other["handle"] != c["handle"] and _inside(other["pts"], cx, cy, tol)
+            for other in curves
+        ):
+            nested.append(c)
+        else:
+            outer.append(c)
+    return outer, nested
+
+
+def _assign_serials_above(exterior, serial_texts, tol):
+    serials = {}
+    for t in serial_texts:
+        serial = extract_serial(t["text"])
+        if not serial:
+            continue
+        t_pt = (t["x"], t["y"])
+        candidates = sorted(
+            [c for c in exterior if c["handle"] not in serials],
+            key=lambda c: _dist(t_pt, _top_left(c["pts"], tol)),
+        )
+        assigned = next((c for c in candidates if t_pt[1] >= _max_y(c["pts"])), None)
+        if assigned:
+            serials[assigned["handle"]] = serial
+    return serials
+
+
+def _assign_serials_inside(exterior, serial_texts, tol):
+    serials = {}
+    for t in serial_texts:
+        serial = extract_serial_any(t["text"])
+        if not serial:
+            continue
+        assigned = next(
+            (
+                c
+                for c in exterior
+                if c["handle"] not in serials
+                and _inside(c["pts"], t["x"], t["y"], tol)
+            ),
+            None,
+        )
+        if assigned:
+            serials[assigned["handle"]] = serial
+    return serials
+
+
+def inspect(
+    path,
+    exterior_layer=DEFAULT_EXTERIOR_LAYER,
+    serial_layer=DEFAULT_SERIAL_LAYER,
+    amount_layer=DEFAULT_AMOUNT_LAYER,
+    drill_layer=DEFAULT_DRILL_LAYER,
+    serial_position="inside",
+    tolerance=TOLERANCE,
+):
+    doc = _load_dxf(path)
+    curves_by_layer = {}
+    texts_by_layer = {}
+
+    for entity in doc.modelspace():
+        layer = entity.dxf.layer
+        dxftype = entity.dxftype()
+
+        if dxftype in ("LINE", "LWPOLYLINE", "POLYLINE", "POLYLINE3D", "CIRCLE", "ARC", "ELLIPSE", "SPLINE"):
+            if not _is_closed(entity):
+                continue
+            pts = _vertices(entity, tolerance)
+            if len(pts) < 3:
+                continue
+            curves_by_layer.setdefault(layer, []).append({
+                "handle": str(entity.dxf.handle),
+                "pts": pts,
+            })
+
+        elif dxftype in ("TEXT", "MTEXT"):
+            text = entity.dxf.text.strip() if dxftype == "TEXT" else entity.plain_text().strip()
+            if not text:
+                continue
+            ins = entity.dxf.insert
+            texts_by_layer.setdefault(layer, []).append({
+                "handle": str(entity.dxf.handle),
+                "text": text,
+                "x": float(ins.x),
+                "y": float(ins.y),
+            })
+
+    all_exterior = curves_by_layer.get(exterior_layer, [])
+    exterior, nested_exterior = _separate_nested_exteriors(all_exterior, tolerance)
+    exterior = sorted(exterior, key=lambda c: (-_max_y(c["pts"]), _center(c["pts"])[0]))
+
+    drill_curves = curves_by_layer.get(drill_layer, [])
+    inner = nested_exterior + drill_curves
+
+    if serial_layer == amount_layer and serial_position == "inside":
+        all_texts = sorted(
+            texts_by_layer.get(serial_layer, []),
+            key=lambda t: (-t["y"], t["x"]),
+        )
+        serial_texts, amount_texts = split_shared_layer_texts(all_texts)
+        amount_texts = list(amount_texts)
+    else:
+        serial_texts = sorted(
+            texts_by_layer.get(serial_layer, []),
+            key=lambda t: (-t["y"], t["x"]),
+        )
+        amount_texts = list(texts_by_layer.get(amount_layer, []))
+
+    if serial_position == "inside":
+        serials = _assign_serials_inside(exterior, serial_texts, tolerance)
+    else:
+        serials = _assign_serials_above(exterior, serial_texts, tolerance)
+
+    overrides = {}
+
+    for ext in exterior:
+        amount = ""
+        matched_t = None
+
+        for t in amount_texts:
+            if _inside(ext["pts"], t["x"], t["y"], tolerance):
+                match = re.match(r"(\d+)", t["text"].strip())
+                if not match:
+                    break
+                amount = match.group(1)
+                matched_t = t
+                break
+
+        if not amount and amount_texts:
+            center = _center(ext["pts"])
+            closest = min(amount_texts, key=lambda t: _dist((t["x"], t["y"]), center))
+            match = re.match(r"(\d+)", closest["text"].strip())
+            if match:
+                amount = match.group(1)
+                matched_t = closest
+
+        if matched_t:
+            amount_texts.remove(matched_t)
+
+        meta = {
+            "nr": serials.get(ext["handle"], ""),
+            "mat": MATERIAL,
+            "anz": amount,
+        }
+        overrides[ext["handle"]] = meta
+
+        for crv in inner:
+            cx, cy = _center(crv["pts"])
+            if _inside(ext["pts"], cx, cy, tolerance):
+                overrides[crv["handle"]] = dict(meta)
+
+    return {"metadataOverrides": overrides}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Inspect DXF part metadata from layers.")
+    parser.add_argument("path", help="Input DXF file")
+    parser.add_argument("--exterior-layer", default=DEFAULT_EXTERIOR_LAYER)
+    parser.add_argument("--serial-layer", default=DEFAULT_SERIAL_LAYER)
+    parser.add_argument("--amount-layer", default=DEFAULT_AMOUNT_LAYER)
+    parser.add_argument("--drill-layer", default=DEFAULT_DRILL_LAYER)
+    parser.add_argument("--serial-position", choices=("inside", "above"), default="inside")
+    parser.add_argument("--tolerance", type=float, default=TOLERANCE)
+    args = parser.parse_args()
+
+    result = inspect(
+        args.path,
+        exterior_layer=args.exterior_layer,
+        serial_layer=args.serial_layer,
+        amount_layer=args.amount_layer,
+        drill_layer=args.drill_layer,
+        serial_position=args.serial_position,
+        tolerance=args.tolerance,
+    )
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
