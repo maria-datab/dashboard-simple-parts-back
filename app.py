@@ -1,11 +1,13 @@
 import io
 import json
 import os
+import tempfile
 import zipfile
 from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
+from dxf_inspector import inspect as inspect_dxf
 from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, run
 
@@ -24,6 +26,40 @@ def chat():
             body.get("knownMaterials"),
         )
     )
+
+
+@app.post("/api/inspect")
+def inspect():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+
+    exterior_layer = request.form.get("exteriorLayer", "")
+    serial_layer = request.form.get("serialLayer", "")
+    amount_layer = request.form.get("amountLayer", "")
+    drill_layer = request.form.get("drillLayer", "")
+    serial_position = request.form.get("serialPosition", "inside")
+    if serial_position not in ("inside", "above"):
+        serial_position = "inside"
+
+    fd, path = tempfile.mkstemp(suffix=".dxf")
+    os.close(fd)
+    try:
+        upload.save(path)
+        result = inspect_dxf(
+            path,
+            exterior_layer=exterior_layer,
+            serial_layer=serial_layer,
+            amount_layer=amount_layer,
+            drill_layer=drill_layer,
+            serial_position=serial_position,
+        )
+        return jsonify(result)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        if os.path.isfile(path):
+            os.remove(path)
 
 
 @app.post("/api/process")
