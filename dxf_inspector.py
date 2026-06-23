@@ -1,191 +1,268 @@
-import rhinoscriptsyntax as rs
-import scriptcontext as sc
-import Rhino.Geometry as rg
+#!/usr/bin/env python3
+"""Read part metadata from DXF layers; return metadataOverrides for main.run()."""
+
+import argparse
+import json
+import math
 import re
+import sys
+
+MATERIAL = "FunderMAX"
+TOLERANCE = 0.01
+
+DEFAULT_EXTERIOR_LAYER = "ANSICHT Paneel"
+DEFAULT_SERIAL_LAYER = "ANSICHT Paneel Positionsnummer"
+DEFAULT_AMOUNT_LAYER = "ANSICHT Paneel Positionsnummer"
+DEFAULT_DRILL_LAYER = "FERTIGUNG Bohrungen"
 
 
-def curve_center(crv_id):
-    bbox = rs.BoundingBox(crv_id)
-    c = (bbox[0] + bbox[6]) / 2.0
-    return rg.Point3d(c.X, c.Y, 0)
+def _dist(a, b):
+    dx = a[0] - b[0]
+    dy = a[1] - b[1]
+    return math.sqrt(dx * dx + dy * dy)
 
-def curve_max_y(crv_id):
-    rh_crv = rs.coercecurve(crv_id)
-    pts = rh_crv.ToNurbsCurve().GrevillePoints()
-    return max(pt.Y for pt in pts)
 
-def curve_top_left(crv_id):
-    rh_crv = rs.coercecurve(crv_id)
-    pts = list(rh_crv.ToNurbsCurve().GrevillePoints())
-    max_y = max(pt.Y for pt in pts)
-    top_pts = [pt for pt in pts if abs(pt.Y - max_y) < sc.doc.ModelAbsoluteTolerance]
-    return min(top_pts, key=lambda pt: pt.X)
+def _max_y(pts):
+    return max(p[1] for p in pts)
 
-def contains_point(crv_id, pt):
-    rh_crv = rs.coercecurve(crv_id)
-    result = rh_crv.Contains(pt, rg.Plane.WorldXY, sc.doc.ModelAbsoluteTolerance)
-    return result == rg.PointContainment.Inside
+
+def _top_left(pts, tol):
+    max_y = _max_y(pts)
+    top = [p for p in pts if abs(p[1] - max_y) < tol]
+    return min(top, key=lambda p: p[0])
+
+
+def _center(pts):
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5)
+
+
+def _inside(pts, x, y, tol):
+    if len(pts) < 3:
+        return False
+    inside = False
+    n = len(pts)
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    if inside:
+        return True
+    tol_sq = tol * tol
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        dx, dy = x1 - x0, y1 - y0
+        if dx == 0.0 and dy == 0.0:
+            ddx, ddy = x - x0, y - y0
+        else:
+            t = max(0.0, min(1.0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)))
+            ddx = x - (x0 + t * dx)
+            ddy = y - (y0 + t * dy)
+        if ddx * ddx + ddy * ddy <= tol_sq:
+            return True
+    return False
+
+
+def _is_closed(entity):
+    t = entity.dxftype()
+    if t in ("CIRCLE", "ELLIPSE"):
+        return True
+    if t == "LWPOLYLINE":
+        return bool(entity.closed)
+    if t in ("POLYLINE", "POLYLINE3D"):
+        return bool(entity.is_closed)
+    return False
+
+
+def _vertices(entity, tol):
+    from ezdxf import path as ezpath
+
+    return [(float(v.x), float(v.y)) for v in ezpath.make_path(entity).flattening(distance=tol)]
+
+
+def _load_dxf(path):
+    import ezdxf
+
+    try:
+        return ezdxf.readfile(path)
+    except Exception:
+        from ezdxf.recover import readfile
+
+        doc, auditor = readfile(path)
+        if auditor.has_errors:
+            print("Warning: DXF recovered with errors in {}".format(path), file=sys.stderr)
+        return doc
+
 
 def extract_serial(txt):
-    # isolated integer surrounded by whitespace
-    match = re.search(r'(?<!\S)(\d+)(?!\S)', txt)
+    match = re.search(r"(?<!\S)(\d+)(?!\S)", txt)
     if match:
         return match.group(1)
-    # "Pos." followed by integer
-    match = re.search(r'Pos\.?\s*(\d+)', txt)
+    match = re.search(r"Pos\.?\s*(\d+)", txt)
     if match:
         return match.group(1)
     return None
 
+
 def extract_serial_any(txt):
-    """Accept the full stripped text as the serial — used when text is inside the curve."""
     val = txt.strip()
     return val if val else None
 
+
 def split_shared_layer_texts(texts):
-    """Split a single text list into (serial_texts, amount_texts) based on keywords."""
-    amount_keywords = re.compile(r'Stk\.|Stück', re.IGNORECASE)
+    amount_keywords = re.compile(r"Stk\.|Stück", re.IGNORECASE)
     serial_texts = []
     amount_texts = []
     for t in texts:
-        raw = rs.TextObjectText(t) or ""
-        if amount_keywords.search(raw):
+        if amount_keywords.search(t["text"]):
             amount_texts.append(t)
         else:
             serial_texts.append(t)
     return serial_texts, amount_texts
 
-def separate_nested_exteriors(curves):
-    """Split curves on the exterior layer into true outer boundaries and nested ones.
-    A curve is nested if its center falls inside any other curve on the same layer."""
+
+def _separate_nested_exteriors(curves, tol):
     outer = []
     nested = []
-    curve_set = set(curves)
     for c in curves:
-        center = curve_center(c)
-        is_nested = any(
-            other != c and contains_point(other, center)
-            for other in curve_set
-        )
-        if is_nested:
+        cx, cy = _center(c["pts"])
+        if any(
+            other["handle"] != c["handle"] and _inside(other["pts"], cx, cy, tol)
+            for other in curves
+        ):
             nested.append(c)
         else:
             outer.append(c)
     return outer, nested
 
-def assign_serials_above(exterior, serial_texts):
-    """Match each serial text to the nearest curve whose top is at or below the text Y."""
+
+def _assign_serials_above(exterior, serial_texts, tol):
     serials = {}
     for t in serial_texts:
-        pt = rs.TextObjectPoint(t)
-        txt = rs.TextObjectText(t)
-        serial = extract_serial(txt)
+        serial = extract_serial(t["text"])
         if not serial:
             continue
-        t_pt = rg.Point3d(pt.X, pt.Y, 0)
-
+        t_pt = (t["x"], t["y"])
         candidates = sorted(
-            [c for c in exterior if c not in serials],
-            key=lambda c: t_pt.DistanceTo(curve_top_left(c))
+            [c for c in exterior if c["handle"] not in serials],
+            key=lambda c: _dist(t_pt, _top_left(c["pts"], tol)),
         )
-
-        assigned = next((c for c in candidates if t_pt.Y >= curve_max_y(c)), None)
+        assigned = next((c for c in candidates if t_pt[1] >= _max_y(c["pts"])), None)
         if assigned:
-            serials[assigned] = serial
+            serials[assigned["handle"]] = serial
     return serials
 
-def assign_serials_inside(exterior, serial_texts):
-    """Match each serial text to the exterior curve that contains it."""
+
+def _assign_serials_inside(exterior, serial_texts, tol):
     serials = {}
     for t in serial_texts:
-        txt = rs.TextObjectText(t)
-        print("  [serial inside] raw text: '{}'".format(txt))
-        serial = extract_serial_any(txt)
-        print("  [serial inside] extracted: {}".format(serial))
+        serial = extract_serial_any(t["text"])
         if not serial:
             continue
-        pt = rs.TextObjectPoint(t)
-        t_pt = rg.Point3d(pt.X, pt.Y, 0)
-
-        matched = [(i, c) for i, c in enumerate(exterior) if c not in serials and contains_point(c, t_pt)]
-        print("  [serial inside] curves containing text pt: {}".format(len(matched)))
-
         assigned = next(
-            (c for c in exterior if c not in serials and contains_point(c, t_pt)),
-            None
+            (
+                c
+                for c in exterior
+                if c["handle"] not in serials
+                and _inside(c["pts"], t["x"], t["y"], tol)
+            ),
+            None,
         )
         if assigned:
-            serials[assigned] = serial
-            print("  [serial inside] -> assigned '{}' to curve {}".format(serial, assigned))
-        else:
-            print("  [serial inside] -> no curve contained this text")
+            serials[assigned["handle"]] = serial
     return serials
 
 
-def main(
-    exterior_layer="ANSICHT Paneel",                    # "MAX Exerior" | "ANSICHT Paneel"
-    serial_layer="ANSICHT Paneel Positionsnummer",      # "0S-Konst1" | "ANSICHT Paneel Positionsnummer"
-    amount_layer="ANSICHT Paneel Positionsnummer",      # "Stückzahl" | "ANSICHT Paneel Positionsnummer"
-    drill_layer="FERTIGUNG Bohrungen",                  # "FERTIGUNG Bohrungen" | "Bohrungen"
-    serial_position="inside"                            # "above" | "inside"
+def inspect(
+    path,
+    exterior_layer=DEFAULT_EXTERIOR_LAYER,
+    serial_layer=DEFAULT_SERIAL_LAYER,
+    amount_layer=DEFAULT_AMOUNT_LAYER,
+    drill_layer=DEFAULT_DRILL_LAYER,
+    serial_position="inside",
+    tolerance=TOLERANCE,
 ):
-    all_exterior = [o for o in rs.ObjectsByLayer(exterior_layer) if rs.IsCurveClosed(o)]
-    exterior, nested_exterior = separate_nested_exteriors(all_exterior)
+    doc = _load_dxf(path)
+    curves_by_layer = {}
+    texts_by_layer = {}
 
-    exterior = sorted(exterior, key=lambda c: (-curve_max_y(c), curve_center(c).X))
+    for entity in doc.modelspace():
+        layer = entity.dxf.layer
+        dxftype = entity.dxftype()
 
-    drill_curves = [o for o in (rs.ObjectsByLayer(drill_layer) or []) if rs.IsCurveClosed(o)]
+        if dxftype in ("LINE", "LWPOLYLINE", "POLYLINE", "POLYLINE3D", "CIRCLE", "ARC", "ELLIPSE", "SPLINE"):
+            if not _is_closed(entity):
+                continue
+            pts = _vertices(entity, tolerance)
+            if len(pts) < 3:
+                continue
+            curves_by_layer.setdefault(layer, []).append({
+                "handle": str(entity.dxf.handle),
+                "pts": pts,
+            })
+
+        elif dxftype in ("TEXT", "MTEXT"):
+            text = entity.dxf.text.strip() if dxftype == "TEXT" else entity.plain_text().strip()
+            if not text:
+                continue
+            ins = entity.dxf.insert
+            texts_by_layer.setdefault(layer, []).append({
+                "handle": str(entity.dxf.handle),
+                "text": text,
+                "x": float(ins.x),
+                "y": float(ins.y),
+            })
+
+    all_exterior = curves_by_layer.get(exterior_layer, [])
+    exterior, nested_exterior = _separate_nested_exteriors(all_exterior, tolerance)
+    exterior = sorted(exterior, key=lambda c: (-_max_y(c["pts"]), _center(c["pts"])[0]))
+
+    drill_curves = curves_by_layer.get(drill_layer, [])
     inner = nested_exterior + drill_curves
 
-    # --- Resolve text lists, splitting if serial and amount share a layer ---
     if serial_layer == amount_layer and serial_position == "inside":
         all_texts = sorted(
-            [o for o in rs.ObjectsByLayer(serial_layer) if rs.IsText(o)],
-            key=lambda t: (-rs.TextObjectPoint(t).Y, rs.TextObjectPoint(t).X)
+            texts_by_layer.get(serial_layer, []),
+            key=lambda t: (-t["y"], t["x"]),
         )
         serial_texts, amount_texts = split_shared_layer_texts(all_texts)
         amount_texts = list(amount_texts)
-        print("[split] serial_texts: {}, amount_texts: {}".format(len(serial_texts), len(amount_texts)))
-        for t in serial_texts:
-            print("  serial: '{}'".format(rs.TextObjectText(t)))
-        for t in amount_texts:
-            print("  amount: '{}'".format(rs.TextObjectText(t)))
     else:
         serial_texts = sorted(
-            [o for o in rs.ObjectsByLayer(serial_layer) if rs.IsText(o)],
-            key=lambda t: (-rs.TextObjectPoint(t).Y, rs.TextObjectPoint(t).X)
+            texts_by_layer.get(serial_layer, []),
+            key=lambda t: (-t["y"], t["x"]),
         )
-        amount_texts = list([o for o in rs.ObjectsByLayer(amount_layer) if rs.IsText(o)])
+        amount_texts = list(texts_by_layer.get(amount_layer, []))
 
-    # --- Assign serial numbers to exterior curves ---
     if serial_position == "inside":
-        serials = assign_serials_inside(exterior, serial_texts)
+        serials = _assign_serials_inside(exterior, serial_texts, tolerance)
     else:
-        serials = assign_serials_above(exterior, serial_texts)
+        serials = _assign_serials_above(exterior, serial_texts, tolerance)
 
-    # --- Build metadata per exterior curve and propagate to inner curves ---
+    overrides = {}
+
     for ext in exterior:
         amount = ""
         matched_t = None
 
         for t in amount_texts:
-            pt = rs.TextObjectPoint(t)
-            if contains_point(ext, rg.Point3d(pt.X, pt.Y, 0)):
-                raw = rs.TextObjectText(t) or ""
-                match = re.match(r'(\d+)', raw.strip())
+            if _inside(ext["pts"], t["x"], t["y"], tolerance):
+                match = re.match(r"(\d+)", t["text"].strip())
                 if not match:
                     break
                 amount = match.group(1)
                 matched_t = t
                 break
 
-        if not amount:
-            center = curve_center(ext)
-            closest = min(amount_texts, key=lambda t: rg.Point3d(
-                rs.TextObjectPoint(t).X, rs.TextObjectPoint(t).Y, 0
-            ).DistanceTo(center))
-            raw = rs.TextObjectText(closest) or ""
-            match = re.match(r'(\d+)', raw.strip())
+        if not amount and amount_texts:
+            center = _center(ext["pts"])
+            closest = min(amount_texts, key=lambda t: _dist((t["x"], t["y"]), center))
+            match = re.match(r"(\d+)", closest["text"].strip())
             if match:
                 amount = match.group(1)
                 matched_t = closest
@@ -193,16 +270,44 @@ def main(
         if matched_t:
             amount_texts.remove(matched_t)
 
-        serial = serials.get(ext, "")
-        metadata = {"Serial Nr": serial, "Material": "FunderMAX", "Amount": amount}
-
-        for key, val in metadata.items():
-            rs.SetUserText(ext, key, val)
+        meta = {
+            "nr": serials.get(ext["handle"], ""),
+            "mat": MATERIAL,
+            "anz": amount,
+        }
+        overrides[ext["handle"]] = meta
 
         for crv in inner:
-            if contains_point(ext, curve_center(crv)):
-                for key, val in metadata.items():
-                    rs.SetUserText(crv, key, val)
+            cx, cy = _center(crv["pts"])
+            if _inside(ext["pts"], cx, cy, tolerance):
+                overrides[crv["handle"]] = dict(meta)
+
+    return {"metadataOverrides": overrides}
 
 
-main()
+def main():
+    parser = argparse.ArgumentParser(description="Inspect DXF part metadata from layers.")
+    parser.add_argument("path", help="Input DXF file")
+    parser.add_argument("--exterior-layer", default=DEFAULT_EXTERIOR_LAYER)
+    parser.add_argument("--serial-layer", default=DEFAULT_SERIAL_LAYER)
+    parser.add_argument("--amount-layer", default=DEFAULT_AMOUNT_LAYER)
+    parser.add_argument("--drill-layer", default=DEFAULT_DRILL_LAYER)
+    parser.add_argument("--serial-position", choices=("inside", "above"), default="inside")
+    parser.add_argument("--tolerance", type=float, default=TOLERANCE)
+    args = parser.parse_args()
+
+    result = inspect(
+        args.path,
+        exterior_layer=args.exterior_layer,
+        serial_layer=args.serial_layer,
+        amount_layer=args.amount_layer,
+        drill_layer=args.drill_layer,
+        serial_position=args.serial_position,
+        tolerance=args.tolerance,
+    )
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
