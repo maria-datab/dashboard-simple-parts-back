@@ -219,6 +219,7 @@ def _entity_is_closed_boundary(entity):
 
 def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
     import ezdxf
+    from boundary_detection import find_boundaries
 
     try:
         doc = ezdxf.readfile(path)
@@ -232,33 +233,28 @@ def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
 
     curves = []
 
-    for entity in doc.modelspace():
-        if entity.dxftype() not in (
-            "LINE", "LWPOLYLINE", "POLYLINE", "POLYLINE3D",
-            "CIRCLE", "ARC", "ELLIPSE", "SPLINE",
-        ):
-            continue
-
-        if not _entity_is_closed_boundary(entity):
-            continue
-
-        export_primitives = _entity_export_primitives(entity, tolerance)
-
-        if not export_primitives:
-            continue
-
-        metadata = read_curve_metadata(entity)
+    for boundary in find_boundaries(doc, tolerance):
+        curve_id = boundary["id"]
         print(
-            "handle={} type={} metadata={}".format(
-                entity.dxf.handle, entity.dxftype(), metadata
+            "handle={} members={} metadata=Nr={} Mat={} Anz={}".format(
+                curve_id,
+                ",".join(boundary["member_handles"]),
+                boundary["nr"],
+                boundary["mat"],
+                boundary["anz"],
             )
         )
         curves.append({
-            "id": str(entity.dxf.handle),
-            "export_primitives": export_primitives,
-            "nr": metadata.get("Nr", ""),
-            "mat": metadata.get("Mat", ""),
-            "anz": metadata.get("Anz", ""),
+            "id": curve_id,
+            "member_handles": boundary["member_handles"],
+            "is_composite": boundary["is_composite"],
+            "majority_layer": boundary["majority_layer"],
+            "layer_outliers": boundary["layer_outliers"],
+            "has_layer_outliers": boundary["has_layer_outliers"],
+            "export_primitives": boundary["export_primitives"],
+            "nr": boundary["nr"],
+            "mat": boundary["mat"],
+            "anz": boundary["anz"],
         })
 
     return curves
@@ -274,7 +270,8 @@ CSV_HEADERS_EXPORTS = [
 ]
 
 CSV_HEADERS_PARTS = [
-    "Part Name", "Quantity", "Material", "Original Curve DXF Handle", "Metadata",
+    "Part Name", "Quantity", "Material", "Original Curve DXF Handle",
+    "Member Handles", "Layer Outliers", "Metadata",
 ]
 
 CSV_HEADERS_WARNINGS = [
@@ -308,7 +305,7 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
     curves = read_dxf(input_path, tolerance)
 
     if not curves:
-        print("No closed curves found.")
+        print("No part boundaries found.")
         return 1
 
     parts_rows = []
@@ -319,7 +316,12 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
 
     for curve in curves:
         curve_id = curve["id"]
-        ov = (metadata_overrides or {}).get(curve_id, {})
+        member_handles = curve.get("member_handles", [curve_id])
+        ov = dict((metadata_overrides or {}).get(curve_id, {}))
+        for handle in member_handles:
+            for key, val in (metadata_overrides or {}).get(handle, {}).items():
+                if val and not ov.get(key):
+                    ov[key] = val
         nr = ov.get("nr") or curve["nr"]
         mat = ov.get("mat") or curve["mat"]
         anz = ov.get("anz") or curve["anz"]
@@ -348,7 +350,22 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
                 curve_id, name, quantity, mat, ", ".join(missing), meta_str,
             ])
 
-        parts_rows.append([name, quantity, mat, curve_id, meta_str])
+        outlier_str = ""
+        if curve.get("has_layer_outliers"):
+            outlier_str = "; ".join(
+                "{}@{}".format(o["handle"], o["layer"])
+                for o in curve.get("layer_outliers", [])
+            )
+            warning_rows.append([
+                curve_id, name, quantity, mat, "FOREIGN_LINE: {}".format(outlier_str), meta_str,
+            ])
+
+        parts_rows.append([
+            name, quantity, mat, curve_id,
+            ",".join(curve.get("member_handles", [curve_id])),
+            outlier_str,
+            meta_str,
+        ])
 
         if not mat:
             continue
@@ -414,7 +431,7 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
         write_csv(os.path.join(mat_dir, CSV_WARNINGS), CSV_HEADERS_WARNINGS, group_warnings)
 
     print("Done.")
-    print("Closed curves found: {}".format(len(curves)))
+    print("Part boundaries found: {}".format(len(curves)))
     print("Materials exported: {}".format(len(groups)))
     print("DXFs exported: {}".format(exported_count))
     print("DXFs failed: {}".format(failed_export_count))

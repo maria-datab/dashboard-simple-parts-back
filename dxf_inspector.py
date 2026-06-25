@@ -7,6 +7,8 @@ import math
 import re
 import sys
 
+from boundary_detection import find_boundaries
+
 MATERIAL = "FunderMAX"
 TOLERANCE = 0.01
 
@@ -68,23 +70,6 @@ def _inside(pts, x, y, tol):
     return False
 
 
-def _is_closed(entity):
-    t = entity.dxftype()
-    if t in ("CIRCLE", "ELLIPSE"):
-        return True
-    if t == "LWPOLYLINE":
-        return bool(entity.closed)
-    if t in ("POLYLINE", "POLYLINE3D"):
-        return bool(entity.is_closed)
-    return False
-
-
-def _vertices(entity, tol):
-    from ezdxf import path as ezpath
-
-    return [(float(v.x), float(v.y)) for v in ezpath.make_path(entity).flattening(distance=tol)]
-
-
 def _load_dxf(path):
     import ezdxf
 
@@ -126,18 +111,22 @@ def split_shared_layer_texts(texts):
     return serial_texts, amount_texts
 
 
-def _separate_nested_exteriors(curves, tol):
+def _boundary_on_layer(boundary, layer):
+    return any(m["layer"] == layer for m in boundary["members"])
+
+
+def _separate_nested_exteriors(boundaries, tol):
     outer = []
     nested = []
-    for c in curves:
-        cx, cy = _center(c["pts"])
+    for b in boundaries:
+        cx, cy = _center(b["pts"])
         if any(
-            other["handle"] != c["handle"] and _inside(other["pts"], cx, cy, tol)
-            for other in curves
+            other["id"] != b["id"] and _inside(other["pts"], cx, cy, tol)
+            for other in boundaries
         ):
-            nested.append(c)
+            nested.append(b)
         else:
-            outer.append(c)
+            outer.append(b)
     return outer, nested
 
 
@@ -149,12 +138,12 @@ def _assign_serials_above(exterior, serial_texts, tol):
             continue
         t_pt = (t["x"], t["y"])
         candidates = sorted(
-            [c for c in exterior if c["handle"] not in serials],
-            key=lambda c: _dist(t_pt, _top_left(c["pts"], tol)),
+            [b for b in exterior if b["id"] not in serials],
+            key=lambda b: _dist(t_pt, _top_left(b["pts"], tol)),
         )
-        assigned = next((c for c in candidates if t_pt[1] >= _max_y(c["pts"])), None)
+        assigned = next((b for b in candidates if t_pt[1] >= _max_y(b["pts"])), None)
         if assigned:
-            serials[assigned["handle"]] = serial
+            serials[assigned["id"]] = serial
     return serials
 
 
@@ -166,16 +155,22 @@ def _assign_serials_inside(exterior, serial_texts, tol):
             continue
         assigned = next(
             (
-                c
-                for c in exterior
-                if c["handle"] not in serials
-                and _inside(c["pts"], t["x"], t["y"], tol)
+                b
+                for b in exterior
+                if b["id"] not in serials
+                and _inside(b["pts"], t["x"], t["y"], tol)
             ),
             None,
         )
         if assigned:
-            serials[assigned["handle"]] = serial
+            serials[assigned["id"]] = serial
     return serials
+
+
+def _write_boundary_overrides(overrides, boundary, meta):
+    overrides[boundary["id"]] = dict(meta)
+    for handle in boundary["member_handles"]:
+        overrides[handle] = dict(meta)
 
 
 def inspect(
@@ -188,25 +183,14 @@ def inspect(
     tolerance=TOLERANCE,
 ):
     doc = _load_dxf(path)
-    curves_by_layer = {}
+    all_boundaries = find_boundaries(doc, tolerance)
     texts_by_layer = {}
 
     for entity in doc.modelspace():
         layer = entity.dxf.layer
         dxftype = entity.dxftype()
 
-        if dxftype in ("LINE", "LWPOLYLINE", "POLYLINE", "POLYLINE3D", "CIRCLE", "ARC", "ELLIPSE", "SPLINE"):
-            if not _is_closed(entity):
-                continue
-            pts = _vertices(entity, tolerance)
-            if len(pts) < 3:
-                continue
-            curves_by_layer.setdefault(layer, []).append({
-                "handle": str(entity.dxf.handle),
-                "pts": pts,
-            })
-
-        elif dxftype in ("TEXT", "MTEXT"):
+        if dxftype in ("TEXT", "MTEXT"):
             text = entity.dxf.text.strip() if dxftype == "TEXT" else entity.plain_text().strip()
             if not text:
                 continue
@@ -218,12 +202,12 @@ def inspect(
                 "y": float(ins.y),
             })
 
-    all_exterior = curves_by_layer.get(exterior_layer, [])
-    exterior, nested_exterior = _separate_nested_exteriors(all_exterior, tolerance)
-    exterior = sorted(exterior, key=lambda c: (-_max_y(c["pts"]), _center(c["pts"])[0]))
+    exterior_candidates = [b for b in all_boundaries if _boundary_on_layer(b, exterior_layer)]
+    exterior, nested_exterior = _separate_nested_exteriors(exterior_candidates, tolerance)
+    exterior = sorted(exterior, key=lambda b: (-_max_y(b["pts"]), _center(b["pts"])[0]))
 
-    drill_curves = curves_by_layer.get(drill_layer, [])
-    inner = nested_exterior + drill_curves
+    drill_boundaries = [b for b in all_boundaries if _boundary_on_layer(b, drill_layer)]
+    inner = nested_exterior + drill_boundaries
 
     if serial_layer == amount_layer and serial_position == "inside":
         all_texts = sorted(
@@ -271,16 +255,16 @@ def inspect(
             amount_texts.remove(matched_t)
 
         meta = {
-            "nr": serials.get(ext["handle"], ""),
+            "nr": serials.get(ext["id"], ""),
             "mat": MATERIAL,
             "anz": amount,
         }
-        overrides[ext["handle"]] = meta
+        _write_boundary_overrides(overrides, ext, meta)
 
-        for crv in inner:
-            cx, cy = _center(crv["pts"])
+        for inner_b in inner:
+            cx, cy = _center(inner_b["pts"])
             if _inside(ext["pts"], cx, cy, tolerance):
-                overrides[crv["handle"]] = dict(meta)
+                _write_boundary_overrides(overrides, inner_b, meta)
 
     return {"metadataOverrides": overrides}
 
