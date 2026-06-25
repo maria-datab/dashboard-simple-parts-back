@@ -10,6 +10,9 @@ CURVE_TYPES = frozenset({
 
 SKIP_LAYER_RE = re.compile(r"defpoints|bemassung", re.IGNORECASE)
 
+MIN_BBOX_DIM = 10.0
+MAX_BBOX_DIM = 5000.0
+
 
 def _snap_key(pt, tolerance):
     return (round(pt[0] / tolerance), round(pt[1] / tolerance))
@@ -26,6 +29,23 @@ def _polyline_length(pts):
         dy = pts[i + 1][1] - pts[i][1]
         total += math.hypot(dx, dy)
     return total
+
+
+def _bbox_dims(pts):
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return max(xs) - min(xs), max(ys) - min(ys)
+
+
+def _bbox_in_detectable_range(pts):
+    if len(pts) < 2:
+        return False
+    width, height = _bbox_dims(pts)
+    if width < MIN_BBOX_DIM or height < MIN_BBOX_DIM:
+        return False
+    if width > MAX_BBOX_DIM or height > MAX_BBOX_DIM:
+        return False
+    return True
 
 
 def _should_skip_layer(layer):
@@ -304,6 +324,9 @@ def find_boundaries(doc, tolerance=0.01):
 
     raw = []
     for chain in chains:
+        if not _bbox_in_detectable_range(chain["pts"]):
+            continue
+
         member_handles = [m["handle"] for m in chain["members"]]
         majority = _majority_layer(chain["members"], edges_by_handle)
         outliers = _flag_foreign_line_outliers(chain["members"], majority)
