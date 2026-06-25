@@ -10,7 +10,8 @@ Context:
 
 Return JSON only:
 {
-  "intent": "process_yes | process_no | modify | other",
+  "intent": "process_yes | process_no | modify | show_part | other",
+  "part_nr": "<string>",
   "modifications": [{ "part_nr": "<string>", "field": "nr|mat|anz", "value": "<string>" }]
 }
 
@@ -23,6 +24,10 @@ Intent rules:
   Examples: "on part 4031 change material to 2-Schicht", "set 4010 quantity to 4", "part 4031 mat MDF"
   field mapping: serial/name -> nr, material -> mat, quantity/amount -> anz
   modifications may contain one or more entries; empty array if none
+- show_part: user wants to locate, highlight, or select a specific part by Nr (no metadata change)
+  Examples: "show me part 4031", "highlight part 4031", "select 4031", "where is part 4031", "shw me 4031"
+  Set part_nr to the referenced part number; empty string if not applicable; modifications should be []
+  Distinguish from modify: show_part has no field/value change
 - other: bulk material/qty answers, unrelated text, or ambiguous messages
 
 User message: {user_message}
