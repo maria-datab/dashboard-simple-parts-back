@@ -7,6 +7,7 @@ import math
 import re
 import sys
 
+from block_detection import find_block_inserts
 from boundary_detection import find_boundaries
 
 MATERIAL = "FunderMAX"
@@ -266,7 +267,10 @@ def inspect(
             if _inside(ext["pts"], cx, cy, tolerance):
                 _write_boundary_overrides(overrides, inner_b, meta)
 
-    return {"metadataOverrides": overrides}
+    return {
+        "metadataOverrides": overrides,
+        "blockInserts": find_block_inserts(doc),
+    }
 
 
 def main():
