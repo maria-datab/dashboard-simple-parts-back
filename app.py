@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
-from dxf_inspector import inspect as inspect_dxf
+from dxf_automatic_inspector import inspect as inspect_automatic
+from dxf_manual_inspector import inspect as inspect_manual
 from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, run
 
@@ -34,6 +35,10 @@ def inspect():
     if not upload:
         return jsonify({"error": "Missing file"}), 400
 
+    inspect_mode = request.form.get("inspectMode", "manual")
+    if inspect_mode not in ("manual", "automatic"):
+        inspect_mode = "manual"
+
     exterior_layer = request.form.get("exteriorLayer", "")
     serial_layer = request.form.get("serialLayer", "")
     amount_layer = request.form.get("amountLayer", "")
@@ -46,14 +51,17 @@ def inspect():
     os.close(fd)
     try:
         upload.save(path)
-        result = inspect_dxf(
-            path,
-            exterior_layer=exterior_layer,
-            serial_layer=serial_layer,
-            amount_layer=amount_layer,
-            drill_layer=drill_layer,
-            serial_position=serial_position,
-        )
+        if inspect_mode == "automatic":
+            result = inspect_automatic(path)
+        else:
+            result = inspect_manual(
+                path,
+                exterior_layer=exterior_layer,
+                serial_layer=serial_layer,
+                amount_layer=amount_layer,
+                drill_layer=drill_layer,
+                serial_position=serial_position,
+            )
         return jsonify(result)
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
