@@ -359,3 +359,43 @@ def find_boundaries(doc, tolerance=0.01):
         })
 
     return _dedupe_boundaries(raw)
+
+
+def boundaries_for_api(doc, tolerance=0.01, raw=None):
+    """Closed boundaries from join detection, JSON-ready for the frontend."""
+    boundaries = []
+    for b in (raw if raw is not None else find_boundaries(doc, tolerance)):
+        pts = [{"x": float(x), "y": float(y)} for x, y in b["pts"]]
+        xs = [p["x"] for p in pts]
+        ys = [p["y"] for p in pts]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        boundaries.append({
+            "id": b["id"],
+            "memberHandles": b["member_handles"],
+            "members": [
+                {
+                    "handle": m["handle"],
+                    "layer": m["layer"],
+                    "entityType": m["entity_type"],
+                }
+                for m in b["members"]
+            ],
+            "isComposite": b["is_composite"],
+            "majorityLayer": b["majority_layer"],
+            "layerOutliers": b["layer_outliers"],
+            "hasLayerOutliers": b["has_layer_outliers"],
+            "pts": pts,
+            "bbox": {
+                "minX": min_x,
+                "maxX": max_x,
+                "minY": min_y,
+                "maxY": max_y,
+                "centerX": (min_x + max_x) * 0.5,
+                "centerY": (min_y + max_y) * 0.5,
+            },
+            "nr": b.get("nr") or "",
+            "mat": b.get("mat") or "",
+            "anz": b.get("anz") or "",
+        })
+    return boundaries

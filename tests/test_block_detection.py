@@ -93,6 +93,7 @@ class BlockDetectionTests(unittest.TestCase):
                 drill_layer="NONE",
             )
             self.assertIn("blockInserts", result)
+            self.assertIn("boundaries", result)
             self.assertEqual(len(result["blockInserts"]), 1)
             self.assertEqual(result["blockInserts"][0]["name"], "HOLE")
         finally:

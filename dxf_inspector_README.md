@@ -2,7 +2,7 @@
 
 Two inspect paths feed the frontend via `POST /api/inspect` (`inspectMode` form field: `manual` | `automatic`, default `manual`).
 
-After upload, if parts lack embedded XData (Nr, Mat, Anz), the chat asks **Interpret DXF?** → **Manual** or **Automatic**. **Output** view in the viewer stays disabled until inspect completes successfully (or the file already had embedded metadata).
+After upload, the chat prompts **Interpret DXF?** Part boundaries and the part-count message are returned only after a successful inspect call (`boundaries` from [`boundary_detection.py`](boundary_detection.py)). **Output** view stays disabled until then.
 
 Shared geometry: [`boundary_detection.py`](boundary_detection.py), [`block_detection.py`](block_detection.py).
 
@@ -18,7 +18,7 @@ For DXFs whose part metadata lives in **text labels on named layers** rather tha
 pipenv run python dxf_manual_inspector.py path/to/file.dxf
 ```
 
-**API response:** `metadataOverrides`, `blockInserts`
+**API response:** `metadataOverrides`, `blockInserts`, `boundaries`
 
 **Layer parameters** (form fields or CLI flags):
 
@@ -74,5 +74,5 @@ pipenv run python dxf_automatic_inspector.py path/to/file.dxf
 
 | Mode | Extra form fields | Response keys |
 |------|-------------------|---------------|
-| `manual` | `exteriorLayer`, `serialLayer`, `amountLayer`, `drillLayer`, `serialPosition` | `metadataOverrides`, `blockInserts` |
+| `manual` | `exteriorLayer`, `serialLayer`, `amountLayer`, `drillLayer`, `serialPosition` | `metadataOverrides`, `blockInserts`, `boundaries` |
 | `automatic` | — | `inspectMode`, `boundaries`, `blockInserts` |

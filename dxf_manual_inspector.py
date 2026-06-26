@@ -8,7 +8,7 @@ import re
 import sys
 
 from block_detection import find_block_inserts
-from boundary_detection import find_boundaries
+from boundary_detection import boundaries_for_api, find_boundaries
 
 MATERIAL = "FunderMAX"
 TOLERANCE = 0.01
@@ -270,6 +270,7 @@ def inspect(
     return {
         "metadataOverrides": overrides,
         "blockInserts": find_block_inserts(doc),
+        "boundaries": boundaries_for_api(doc, tolerance, raw=all_boundaries),
     }
 
 
