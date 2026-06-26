@@ -54,7 +54,7 @@ Material is hardcoded `FunderMAX` for matched parts.
 
 ### Automatic — `dxf_automatic_inspector.py`
 
-Geometry-only inspect: all closed boundaries from join detection (any layer), plus block INSERT positions. **No layer wizard.**
+Auto-detected closed boundaries (any layer) plus block INSERT positions. Text metadata from user-selected serial/amount layers — no exterior or drill layer wizard.
 
 **CLI:**
 
@@ -62,9 +62,16 @@ Geometry-only inspect: all closed boundaries from join detection (any layer), pl
 pipenv run python dxf_automatic_inspector.py path/to/file.dxf
 ```
 
-**API response:** `inspectMode: "automatic"`, `boundaries`, `blockInserts`
+**API response:** `inspectMode: "automatic"`, `metadataOverrides`, `boundaries`, `blockInserts`
 
-**WIP (not implemented):** Nr/Mat/Anz from text, drill association, nested exterior vs inner rules.
+**Layer parameters** (form fields or CLI flags):
+
+| Role | Default layer |
+|------|----------------|
+| Serial number labels | `ANSICHT Paneel Positionsnummer` |
+| Quantity labels | `ANSICHT Paneel Positionsnummer` |
+
+**Pipeline:** all closed boundaries from join detection → nested split (geometry) → sort top-to-bottom, left-to-right → text on serial/amount layers → same spatial assignment as manual (`serialPosition`: `inside` | `above`) → nested boundaries inside a part inherit its metadata.
 
 ---
 
@@ -75,4 +82,4 @@ pipenv run python dxf_automatic_inspector.py path/to/file.dxf
 | Mode | Extra form fields | Response keys |
 |------|-------------------|---------------|
 | `manual` | `exteriorLayer`, `serialLayer`, `amountLayer`, `drillLayer`, `serialPosition` | `metadataOverrides`, `blockInserts`, `boundaries` |
-| `automatic` | — | `inspectMode`, `boundaries`, `blockInserts` |
+| `automatic` | `serialLayer`, `amountLayer`, `serialPosition` | `inspectMode`, `metadataOverrides`, `boundaries`, `blockInserts` |

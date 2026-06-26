@@ -52,7 +52,12 @@ def inspect():
     try:
         upload.save(path)
         if inspect_mode == "automatic":
-            result = inspect_automatic(path)
+            result = inspect_automatic(
+                path,
+                serial_layer=serial_layer,
+                amount_layer=amount_layer,
+                serial_position=serial_position,
+            )
         else:
             result = inspect_manual(
                 path,
@@ -81,9 +86,10 @@ def process():
 
     overrides = json.loads(request.form.get("metadataOverrides") or "{}")
     material_text = request.form.get("materialText")
+    only_complete = request.form.get("onlyComplete", "").lower() in ("true", "1", "yes")
     default_material = None
 
-    if material_text:
+    if material_text and not only_complete:
         known = list({v["mat"] for v in overrides.values() if v.get("mat")})
         default_material = parse_material(material_text, known)
         for handle, ov in overrides.items():
@@ -96,6 +102,7 @@ def process():
         DEFAULT_TOLERANCE,
         metadata_overrides=overrides,
         default_material=default_material,
+        only_complete=only_complete,
     )
 
     export_root = os.path.join(output_dir, "Export")
