@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ezdxf
 
 from block_detection import find_block_inserts
-from dxf_inspector import inspect
+from dxf_manual_inspector import inspect
 
 
 class BlockDetectionTests(unittest.TestCase):

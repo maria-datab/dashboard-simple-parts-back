@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import ezdxf
 
 from boundary_detection import find_boundaries
-from dxf_inspector import inspect
+from dxf_manual_inspector import inspect
 
 
 class BoundaryDetectionTests(unittest.TestCase):
