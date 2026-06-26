@@ -52,7 +52,12 @@ def inspect():
     try:
         upload.save(path)
         if inspect_mode == "automatic":
-            result = inspect_automatic(path)
+            result = inspect_automatic(
+                path,
+                serial_layer=serial_layer,
+                amount_layer=amount_layer,
+                serial_position=serial_position,
+            )
         else:
             result = inspect_manual(
                 path,
