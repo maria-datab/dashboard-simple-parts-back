@@ -297,7 +297,17 @@ def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, la
     return "OK_CUSTOM_DXF_WRITER" if success else "FAILED"
 
 
-def run(input_path, output_dir, tolerance, metadata_overrides=None, default_material=None):
+def is_complete_metadata(nr, anz, mat):
+    if not nr or safe_filename(nr) == "UNNAMED":
+        return False
+    if not str(mat or "").strip():
+        return False
+    if not str(anz or "").strip():
+        return False
+    return True
+
+
+def run(input_path, output_dir, tolerance, metadata_overrides=None, default_material=None, only_complete=False):
     if not os.path.isfile(input_path):
         print("Input file not found: {}".format(input_path))
         return 1
@@ -368,6 +378,12 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
         ])
 
         if not mat:
+            continue
+
+        if only_complete and not is_complete_metadata(nr, anz, mat):
+            warning_rows.append([
+                curve_id, name, quantity, mat, "SKIPPED_INCOMPLETE", meta_str,
+            ])
             continue
 
         if not curve["export_primitives"]:
