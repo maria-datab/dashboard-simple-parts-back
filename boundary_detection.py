@@ -242,6 +242,48 @@ def _flag_foreign_line_outliers(members, majority_layer):
     ]
 
 
+def _layer_vote_key(item):
+    layer, stats = item
+    return (-stats["count"], -stats["length"], layer)
+
+
+def _infer_closing_layer(preliminary_outliers, edges_by_handle):
+    """File-wide majority layer among per-boundary outlier candidates."""
+    if not preliminary_outliers:
+        return None
+
+    layers = {}
+    for outlier in preliminary_outliers:
+        layer = outlier["layer"]
+        entry = layers.setdefault(layer, {"count": 0, "length": 0.0})
+        entry["count"] += 1
+        for edge in edges_by_handle.get(outlier["handle"], []):
+            entry["length"] += _polyline_length(edge["pts"])
+
+    return sorted(layers.items(), key=_layer_vote_key)[0][0]
+
+
+def _classify_closing_lines(members, closing_layer, edges_by_handle):
+    outliers = [
+        {
+            "handle": m["handle"],
+            "layer": m["layer"],
+            "entityType": "LINE",
+        }
+        for m in members
+        if m["entity_type"] == "LINE" and m["layer"] == closing_layer
+    ]
+    non_closing = [
+        m for m in members
+        if not (m["entity_type"] == "LINE" and m["layer"] == closing_layer)
+    ]
+    majority = (
+        _majority_layer(non_closing, edges_by_handle)
+        or _majority_layer(members, edges_by_handle)
+    )
+    return majority, outliers
+
+
 def _dedupe_boundaries(boundaries):
     if len(boundaries) <= 1:
         return boundaries
@@ -322,14 +364,18 @@ def find_boundaries(doc, tolerance=0.01):
         if entity.dxftype() in CURVE_TYPES:
             entity_by_handle[str(entity.dxf.handle)] = entity
 
-    raw = []
+    pending = []
+    all_preliminary_outliers = []
     for chain in chains:
         if not _bbox_in_detectable_range(chain["pts"]):
             continue
 
         member_handles = [m["handle"] for m in chain["members"]]
-        majority = _majority_layer(chain["members"], edges_by_handle)
-        outliers = _flag_foreign_line_outliers(chain["members"], majority)
+        preliminary_majority = _majority_layer(chain["members"], edges_by_handle)
+        preliminary_outliers = _flag_foreign_line_outliers(
+            chain["members"], preliminary_majority,
+        )
+        all_preliminary_outliers.extend(preliminary_outliers)
         nr, mat, anz = _merge_metadata(
             entity_by_handle, member_handles, read_curve_metadata,
         )
@@ -343,19 +389,45 @@ def find_boundaries(doc, tolerance=0.01):
         if not export_primitives:
             continue
 
-        raw.append({
+        pending.append({
             "id": _boundary_id(member_handles),
             "member_handles": member_handles,
             "members": chain["members"],
             "is_composite": len(member_handles) > 1,
-            "majority_layer": majority,
-            "layer_outliers": outliers,
-            "has_layer_outliers": bool(outliers),
+            "preliminary_majority": preliminary_majority,
+            "preliminary_outliers": preliminary_outliers,
             "pts": chain["pts"],
             "export_primitives": export_primitives,
             "nr": nr,
             "mat": mat,
             "anz": anz,
+        })
+
+    closing_layer = _infer_closing_layer(all_preliminary_outliers, edges_by_handle)
+
+    raw = []
+    for item in pending:
+        if closing_layer:
+            majority, outliers = _classify_closing_lines(
+                item["members"], closing_layer, edges_by_handle,
+            )
+        else:
+            majority = item["preliminary_majority"]
+            outliers = item["preliminary_outliers"]
+
+        raw.append({
+            "id": item["id"],
+            "member_handles": item["member_handles"],
+            "members": item["members"],
+            "is_composite": item["is_composite"],
+            "majority_layer": majority,
+            "layer_outliers": outliers,
+            "has_layer_outliers": bool(outliers),
+            "pts": item["pts"],
+            "export_primitives": item["export_primitives"],
+            "nr": item["nr"],
+            "mat": item["mat"],
+            "anz": item["anz"],
         })
 
     return _dedupe_boundaries(raw)
