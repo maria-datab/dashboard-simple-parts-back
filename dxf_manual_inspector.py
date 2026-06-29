@@ -230,6 +230,28 @@ def _assign_serials_inside(exterior, serial_texts, tol):
         if assigned:
             serials[assigned["id"]] = serial
             serial_refs[assigned["id"]] = t
+
+    assigned_handles = {t["handle"] for t in serial_refs.values()}
+    leftover = [
+        t for t in serial_texts
+        if extract_serial_any(t["text"]) and t["handle"] not in assigned_handles
+    ]
+    for b in exterior:
+        if b["id"] in serials:
+            continue
+        center = _center(b["pts"])
+        max_dist = max(_bbox_diagonal(b["pts"]) * 2.0, 500.0)
+        within = [
+            t for t in leftover
+            if _dist((t["x"], t["y"]), center) <= max_dist
+        ]
+        if not within:
+            continue
+        closest = min(within, key=lambda t: _dist((t["x"], t["y"]), center))
+        serials[b["id"]] = extract_serial_any(closest["text"])
+        serial_refs[b["id"]] = closest
+        leftover.remove(closest)
+
     return serials, serial_refs
 
 
