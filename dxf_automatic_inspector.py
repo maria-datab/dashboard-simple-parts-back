@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import re
 import sys
 
 from block_detection import find_block_inserts
@@ -13,10 +12,10 @@ from dxf_manual_inspector import (
     DEFAULT_SERIAL_LAYER,
     MATERIAL,
     TOLERANCE,
+    _assign_amount_for_boundary,
     _assign_serials_above,
     _assign_serials_inside,
     _center,
-    _dist,
     _inside,
     _load_dxf,
     _max_y,
@@ -72,32 +71,21 @@ def inspect(
         amount_texts = list(texts_by_layer.get(amount_layer, []))
 
     if serial_position == "inside":
-        serials = _assign_serials_inside(exterior, serial_texts, tolerance)
+        serials, serial_refs = _assign_serials_inside(exterior, serial_texts, tolerance)
     else:
         serials = _assign_serials_above(exterior, serial_texts, tolerance)
+        serial_refs = {}
 
     overrides = {}
 
     for ext in exterior:
-        amount = ""
-        matched_t = None
-
-        for t in amount_texts:
-            if _inside(ext["pts"], t["x"], t["y"], tolerance):
-                match = re.match(r"(\d+)", t["text"].strip())
-                if not match:
-                    break
-                amount = match.group(1)
-                matched_t = t
-                break
-
-        if not amount and amount_texts:
-            center = _center(ext["pts"])
-            closest = min(amount_texts, key=lambda t: _dist((t["x"], t["y"]), center))
-            match = re.match(r"(\d+)", closest["text"].strip())
-            if match:
-                amount = match.group(1)
-                matched_t = closest
+        amount, matched_t = _assign_amount_for_boundary(
+            ext,
+            amount_texts,
+            tolerance,
+            serial_position,
+            serial_refs.get(ext["id"]),
+        )
 
         if matched_t:
             amount_texts.remove(matched_t)

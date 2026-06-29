@@ -131,6 +131,69 @@ def _separate_nested_exteriors(boundaries, tol):
     return outer, nested
 
 
+def _bbox_diagonal(pts):
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _extract_amount(text):
+    match = re.search(r"(\d+)", text.strip())
+    return match.group(1) if match else ""
+
+
+def _x_aligned_amount(amount_texts, serial_x, serial_y, x_tolerance):
+    candidates = [t for t in amount_texts if abs(t["x"] - serial_x) <= x_tolerance]
+    if not candidates:
+        return None
+    below = [t for t in candidates if t["y"] <= serial_y + x_tolerance]
+    pool = below if below else candidates
+    return min(pool, key=lambda t: abs(t["y"] - serial_y))
+
+
+def _assign_amount_for_boundary(ext, amount_texts, tolerance, serial_position, serial_ref):
+    amount = ""
+    matched_t = None
+
+    for t in amount_texts:
+        if _inside(ext["pts"], t["x"], t["y"], tolerance):
+            extracted = _extract_amount(t["text"])
+            if not extracted:
+                continue
+            amount = extracted
+            matched_t = t
+            break
+
+    if not amount and serial_position == "inside" and serial_ref:
+        paired = _x_aligned_amount(
+            amount_texts,
+            serial_ref["x"],
+            serial_ref["y"],
+            max(tolerance * 100, 1.0),
+        )
+        if paired:
+            extracted = _extract_amount(paired["text"])
+            if extracted:
+                amount = extracted
+                matched_t = paired
+
+    if not amount and amount_texts:
+        center = _center(ext["pts"])
+        max_dist = max(_bbox_diagonal(ext["pts"]) * 2.0, 500.0)
+        within = [
+            t for t in amount_texts
+            if _dist((t["x"], t["y"]), center) <= max_dist
+        ]
+        if within:
+            closest = min(within, key=lambda t: _dist((t["x"], t["y"]), center))
+            extracted = _extract_amount(closest["text"])
+            if extracted:
+                amount = extracted
+                matched_t = closest
+
+    return amount, matched_t
+
+
 def _assign_serials_above(exterior, serial_texts, tol):
     serials = {}
     for t in serial_texts:
@@ -150,6 +213,7 @@ def _assign_serials_above(exterior, serial_texts, tol):
 
 def _assign_serials_inside(exterior, serial_texts, tol):
     serials = {}
+    serial_refs = {}
     for t in serial_texts:
         serial = extract_serial_any(t["text"])
         if not serial:
@@ -165,7 +229,8 @@ def _assign_serials_inside(exterior, serial_texts, tol):
         )
         if assigned:
             serials[assigned["id"]] = serial
-    return serials
+            serial_refs[assigned["id"]] = t
+    return serials, serial_refs
 
 
 def _write_boundary_overrides(overrides, boundary, meta):
@@ -225,32 +290,21 @@ def inspect(
         amount_texts = list(texts_by_layer.get(amount_layer, []))
 
     if serial_position == "inside":
-        serials = _assign_serials_inside(exterior, serial_texts, tolerance)
+        serials, serial_refs = _assign_serials_inside(exterior, serial_texts, tolerance)
     else:
         serials = _assign_serials_above(exterior, serial_texts, tolerance)
+        serial_refs = {}
 
     overrides = {}
 
     for ext in exterior:
-        amount = ""
-        matched_t = None
-
-        for t in amount_texts:
-            if _inside(ext["pts"], t["x"], t["y"], tolerance):
-                match = re.match(r"(\d+)", t["text"].strip())
-                if not match:
-                    break
-                amount = match.group(1)
-                matched_t = t
-                break
-
-        if not amount and amount_texts:
-            center = _center(ext["pts"])
-            closest = min(amount_texts, key=lambda t: _dist((t["x"], t["y"]), center))
-            match = re.match(r"(\d+)", closest["text"].strip())
-            if match:
-                amount = match.group(1)
-                matched_t = closest
+        amount, matched_t = _assign_amount_for_boundary(
+            ext,
+            amount_texts,
+            tolerance,
+            serial_position,
+            serial_refs.get(ext["id"]),
+        )
 
         if matched_t:
             amount_texts.remove(matched_t)
