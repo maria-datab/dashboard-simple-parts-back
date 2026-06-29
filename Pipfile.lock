@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "42175cf004c53d0a02fbf182d58409bb901293f2554f3fe0bbd7064d0cc849ae"
+            "sha256": "5da1e834fd1099b774a329971c3429bb4a94a7a827e29944fbbcc04d9e8649b3"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -664,6 +664,21 @@
             ],
             "markers": "python_version >= '3.9'",
             "version": "==2.46.4"
+        },
+        "pymupdf": {
+            "hashes": [
+                "sha256:44f0973f5e5edbaec95bc34b64e71d1959d4ee90b1328de1b4f4f5b4fa78673f",
+                "sha256:47a5c29ed4eb0744de9c4e37bb49b1259b18d4d75fcc8a7c130f7c9fa15956f6",
+                "sha256:4d61ec323a706e153a12e262e51febfb43eeaa20977785ace135d18d48bcdc83",
+                "sha256:4d692dcf44d3566ae96bc6f6346c6ad432274a29ba617bf7a9fe18009e24adb4",
+                "sha256:892b89ba88e8f98b53133b62877a9dc9b5e7dc6a4aeb837b612db56a8d2e03ac",
+                "sha256:b3e1399c7a64c6914239116a369efcdaac4cfb9e838bde2656d7accc4a85c72d",
+                "sha256:e01e90fd86abfeb37ceb921eddb951f988a11d45ff6ce6b7664f2039849068ec",
+                "sha256:e53f3567403a92da15caa9e7ae0164327fff48817e9f40175367fb9de524258d"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.10'",
+            "version": "==1.28.0"
         },
         "pyparsing": {
             "hashes": [

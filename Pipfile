@@ -8,6 +8,7 @@ ezdxf = ">=1.3"
 flask = "*"
 anthropic = "*"
 python-dotenv = "*"
+pymupdf = "*"
 
 [dev-packages]
 
