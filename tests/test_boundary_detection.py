@@ -150,6 +150,34 @@ class BoundaryDetectionTests(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_inspector_pairs_amount_below_serial_on_shared_layer(self):
+        doc = self._doc()
+        msp = doc.modelspace()
+        exterior = "ANSICHT Paneel"
+        label_layer = "ANSICHT Paneel Positionsnummer"
+        self._add_rectangle(msp, exterior)
+        msp.add_text("S4-302L", dxfattribs={"layer": label_layer, "insert": (5, 8)})
+        msp.add_text("1 Stk.", dxfattribs={"layer": label_layer, "insert": (5, -2)})
+
+        path = self._save_doc(doc)
+        try:
+            result = inspect(
+                path,
+                exterior_layer=exterior,
+                serial_layer=label_layer,
+                amount_layer=label_layer,
+                drill_layer="FERTIGUNG Bohrungen",
+                serial_position="inside",
+            )
+            overrides = result["metadataOverrides"]
+            boundaries = find_boundaries(ezdxf.readfile(path), 0.01)
+            boundary_id = boundaries[0]["id"]
+            meta = overrides.get(boundary_id, {})
+            self.assertEqual(meta.get("nr"), "S4-302L")
+            self.assertEqual(meta.get("anz"), "1")
+        finally:
+            os.remove(path)
+
 
 if __name__ == "__main__":
     unittest.main()
