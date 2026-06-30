@@ -41,6 +41,7 @@ def _call_claude_json(client: Anthropic, prompt: str) -> Dict[str, Any]:
 
 
 def _load_output_schema() -> Dict[str, Any]:
+    """Load the default scan output JSON schema."""
     schema_path = Path(__file__).parent / "assets" / "scan-schema.json"
     with open(schema_path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -55,7 +56,7 @@ def _analyze_image_with_prompt(
     client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
     prompt_template = _load_prompt_from_file(prompt_file, prompt_marker)
     prompt = prompt_template.replace(
-        "{reference_schema}", json.dumps(_load_output_schema(), indent=2)
+        "{output_schema}", json.dumps(_load_output_schema(), indent=2)
     )
 
     message = client.messages.create(

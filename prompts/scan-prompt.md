@@ -2,7 +2,9 @@
 
 SCAN_PROMPT = """You read a scanned plan-view drawing of rectangular CNC panels with dimension lines and drill holes.
 
-Extract one object per panel. Return ONLY JSON matching the reference schema.
+Extract one object per panel. Return ONLY JSON matching this output schema:
+
+{output_schema}
 
 Input type: top-down plan view (not isometric). Panels are rectangles with outer dimensions, sub-dimension chains, and circular drill holes.
 
@@ -53,11 +55,10 @@ Quantity (anz):
 
 General:
 - One part per panel; multiple panels on page → top-to-bottom or left-to-right order
-- Strip units (mm, cm); round to integer mm
 - null for illegible values — do not guess from proportions or page layout
 - Return parts[] only; no markdown fences
-
-Reference Schema:
-{reference_schema}
+- Read character-by-character (digits 0–9 only).
+- Watch common confusions: 6↔8, 1↔7, 0↔8, 3↔8, 5↔6.
+- Do not round or “correct” numbers based on layout.
 
 Return ONLY valid JSON. No markdown, no ```json fences, no preamble. Start with { and end with }."""
