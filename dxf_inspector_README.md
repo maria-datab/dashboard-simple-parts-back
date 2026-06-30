@@ -45,7 +45,7 @@ pipenv run python dxf_manual_inspector.py path/to/file.dxf --text-position outsi
 6. `find_scheme_outliers()` — entities not on admitted layers.
 7. Block INSERT positions via `find_block_inserts()`.
 
-Material is hardcoded `FunderMAX` for matched parts.
+Material is read from any TEXT/MTEXT matching `Material=` or `Material:` in the file. If none is found, `mat` is left empty and the chat asks the user.
 
 ---
 
@@ -65,6 +65,7 @@ Legacy: `serialPosition` accepted; `above` maps to `outside`.
 ```json
 {
   "metadataOverrides": { "handle": { "nr", "mat", "anz" } },
+  "fileMaterial": "FunderMAX",
   "blockInserts": [...],
   "boundaries": [...],
   "schemeOutliers": [{ "handle", "layer", "entityType" }]
