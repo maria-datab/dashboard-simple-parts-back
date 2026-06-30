@@ -17,6 +17,12 @@ Fields per part:
 - holes: array of { x, y } drill centers in panel-local mm; empty array if none
 - subdimensions: array of dimension segments **visibly printed on the scan only** (see below)
 
+Printed numbers overrule drawing proportions (critical):
+- Ignore how long or short any edge, gap, or hole spacing **looks** on the page — visual scale and proportions are unreliable
+- Every dimension value must come from the integer mm printed on/near its dimension line; never infer, adjust, or "correct" a number because the drawing looks proportioned differently
+- If a printed number conflicts with visual appearance (e.g. one edge looks longer but is labeled shorter), always trust the printed number
+- This applies to width, height, subdimensions, margins, hole counts, and hole positions — proportions never overrule explicit text
+
 Orientation (dimension text drives everything):
 - Read each dimension from the number printed on/near its dimension line
 - Note text rotation: upright, 90°, 180°, or 270°
