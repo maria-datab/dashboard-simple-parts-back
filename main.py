@@ -219,6 +219,7 @@ def _entity_is_closed_boundary(entity):
 
 def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
     import ezdxf
+    from block_detection import find_block_inserts
     from boundary_detection import find_boundaries
 
     try:
@@ -231,6 +232,7 @@ def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
         if auditor.has_errors:
             print("Warning: DXF recovered with errors in {}".format(path))
 
+    block_inserts = find_block_inserts(doc)
     curves = []
 
     for boundary in find_boundaries(doc, tolerance):
@@ -252,12 +254,13 @@ def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
             "layer_outliers": boundary["layer_outliers"],
             "has_layer_outliers": boundary["has_layer_outliers"],
             "export_primitives": boundary["export_primitives"],
+            "pts": boundary["pts"],
             "nr": boundary["nr"],
             "mat": boundary["mat"],
             "anz": boundary["anz"],
         })
 
-    return curves
+    return curves, block_inserts
 
 
 # ------------------------------------------------------------
@@ -297,6 +300,29 @@ def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, la
     return "OK_CUSTOM_DXF_WRITER" if success else "FAILED"
 
 
+def _append_cross_markers(path, inserts):
+    if not inserts:
+        return
+    import ezdxf
+
+    doc = ezdxf.readfile(path)
+    if "BLOCK_MARKERS" not in doc.layers:
+        doc.layers.new("BLOCK_MARKERS")
+    if "CROSS" not in doc.blocks:
+        blk = doc.blocks.new("CROSS")
+        h = 20.0
+        blk.add_line((-h, 0), (h, 0))
+        blk.add_line((0, -h), (0, h))
+    msp = doc.modelspace()
+    for ins in inserts:
+        msp.add_blockref(
+            "CROSS",
+            (ins["x"], ins["y"]),
+            dxfattribs={"layer": "BLOCK_MARKERS", "rotation": ins.get("rotation") or 0},
+        )
+    doc.saveas(path)
+
+
 def is_complete_metadata(nr, anz, mat):
     if not nr or safe_filename(nr) == "UNNAMED":
         return False
@@ -307,16 +333,63 @@ def is_complete_metadata(nr, anz, mat):
     return True
 
 
+def _group_export_items_by_name(items):
+    """Merge boundaries that share the same part name (Nr) into one export."""
+    buckets = {}
+    order = []
+
+    for item in items:
+        name = item["name"]
+        if name not in buckets:
+            buckets[name] = {
+                "name": name,
+                "mat": item["mat"],
+                "quantity": item["quantity"],
+                "export_primitives": [],
+                "markers": [],
+                "curve_ids": [],
+                "quantity_conflict": False,
+            }
+            order.append(name)
+
+        bucket = buckets[name]
+        bucket["export_primitives"].extend(item["export_primitives"])
+        bucket["markers"].extend(item["markers"])
+        bucket["curve_ids"].append(item["curve_id"])
+        if item["quantity"] != bucket["quantity"]:
+            bucket["quantity_conflict"] = True
+
+    return [buckets[name] for name in order]
+
+
 def run(input_path, output_dir, tolerance, metadata_overrides=None, default_material=None, only_complete=False):
     if not os.path.isfile(input_path):
         print("Input file not found: {}".format(input_path))
         return 1
 
-    curves = read_dxf(input_path, tolerance)
+    from dxf_manual_inspector import _inside
+
+    curves, block_inserts = read_dxf(input_path, tolerance)
 
     if not curves:
         print("No part boundaries found.")
         return 1
+
+    block_by_curve = {c["id"]: [] for c in curves}
+    for block in block_inserts:
+        best_id = None
+        best_area = None
+        for curve in curves:
+            if not _inside(curve["pts"], block["x"], block["y"], tolerance):
+                continue
+            xs = [p[0] for p in curve["pts"]]
+            ys = [p[1] for p in curve["pts"]]
+            area = (max(xs) - min(xs)) * (max(ys) - min(ys))
+            if best_area is None or area < best_area:
+                best_id = curve["id"]
+                best_area = area
+        if best_id:
+            block_by_curve[best_id].append(block)
 
     parts_rows = []
     warning_rows = []
@@ -406,6 +479,7 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
             "quantity": quantity,
             "mat": mat,
             "export_primitives": curve["export_primitives"],
+            "markers": block_by_curve.get(curve_id, []),
         })
 
     export_root = os.path.join(output_dir, "Export")
@@ -416,7 +490,17 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
         os.makedirs(mat_dir, exist_ok=True)
 
         exported_rows = []
-        for item in group["items"]:
+        for item in _group_export_items_by_name(group["items"]):
+            if item["quantity_conflict"]:
+                warning_rows.append([
+                    ",".join(item["curve_ids"]),
+                    item["name"],
+                    item["quantity"],
+                    item["mat"],
+                    "MERGED_EXPORT: conflicting Anz across boundaries with same Nr",
+                    "",
+                ])
+
             for i in range(1, item["quantity"] + 1):
                 filename = "{}_{}.dxf".format(item["name"], i)
                 filepath = os.path.join(mat_dir, filename)
@@ -436,6 +520,7 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
 
                 if status.startswith("OK"):
                     exported_count += 1
+                    _append_cross_markers(filepath, item["markers"])
                 else:
                     failed_export_count += 1
 
