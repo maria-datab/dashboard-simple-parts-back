@@ -333,6 +333,35 @@ def is_complete_metadata(nr, anz, mat):
     return True
 
 
+def _group_export_items_by_name(items):
+    """Merge boundaries that share the same part name (Nr) into one export."""
+    buckets = {}
+    order = []
+
+    for item in items:
+        name = item["name"]
+        if name not in buckets:
+            buckets[name] = {
+                "name": name,
+                "mat": item["mat"],
+                "quantity": item["quantity"],
+                "export_primitives": [],
+                "markers": [],
+                "curve_ids": [],
+                "quantity_conflict": False,
+            }
+            order.append(name)
+
+        bucket = buckets[name]
+        bucket["export_primitives"].extend(item["export_primitives"])
+        bucket["markers"].extend(item["markers"])
+        bucket["curve_ids"].append(item["curve_id"])
+        if item["quantity"] != bucket["quantity"]:
+            bucket["quantity_conflict"] = True
+
+    return [buckets[name] for name in order]
+
+
 def run(input_path, output_dir, tolerance, metadata_overrides=None, default_material=None, only_complete=False):
     if not os.path.isfile(input_path):
         print("Input file not found: {}".format(input_path))
@@ -461,7 +490,17 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
         os.makedirs(mat_dir, exist_ok=True)
 
         exported_rows = []
-        for item in group["items"]:
+        for item in _group_export_items_by_name(group["items"]):
+            if item["quantity_conflict"]:
+                warning_rows.append([
+                    ",".join(item["curve_ids"]),
+                    item["name"],
+                    item["quantity"],
+                    item["mat"],
+                    "MERGED_EXPORT: conflicting Anz across boundaries with same Nr",
+                    "",
+                ])
+
             for i in range(1, item["quantity"] + 1):
                 filename = "{}_{}.dxf".format(item["name"], i)
                 filepath = os.path.join(mat_dir, filename)
