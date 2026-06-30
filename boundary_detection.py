@@ -1,6 +1,7 @@
 """Rhino-style curve join for closed part boundaries and foreign LINE flagging."""
 
 import math
+import re
 
 CURVE_TYPES = frozenset({
     "LINE", "LWPOLYLINE", "POLYLINE", "POLYLINE3D",
@@ -11,6 +12,8 @@ LAYER_OUTSIDE = "Outside"
 LAYER_INSIDE = "Inside"
 LAYER_BOHR = "Bohr"
 ADMITTED_LAYERS = frozenset({LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BOHR})
+
+SKIP_LAYER_RE = re.compile(r"defpoints|bemassung", re.IGNORECASE)
 
 MIN_BBOX_DIM = 10.0
 MAX_BBOX_DIM = 5000.0
@@ -54,6 +57,23 @@ def _is_admitted_layer(layer):
     return (layer or "0") in ADMITTED_LAYERS
 
 
+def _should_skip_join_layer(layer):
+    return bool(SKIP_LAYER_RE.search(layer or ""))
+
+
+def _include_in_boundary_join(entity):
+    """Admitted-layer curves plus foreign LINEs that may close open Outside chains."""
+    dxftype = entity.dxftype()
+    if dxftype not in CURVE_TYPES:
+        return False
+    layer = entity.dxf.layer or "0"
+    if _should_skip_join_layer(layer):
+        return False
+    if _is_admitted_layer(layer):
+        return True
+    return dxftype == "LINE"
+
+
 def find_scheme_outliers(doc):
     """Entities on layers other than Outside, Inside, or Bohr."""
     outliers = []
@@ -93,7 +113,7 @@ def _collect_edges(msp, flatten_fn, tolerance):
         if entity.dxftype() not in CURVE_TYPES:
             continue
         layer = entity.dxf.layer or "0"
-        if not _is_admitted_layer(layer):
+        if not _include_in_boundary_join(entity):
             continue
 
         pts = flatten_fn(entity, tolerance)

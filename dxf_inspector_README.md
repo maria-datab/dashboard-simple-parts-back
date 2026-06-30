@@ -20,7 +20,7 @@ Part geometry must use these layer names only:
 
 Any entity on another layer is listed in `schemeOutliers` (detection + reporting only; no viewer UI yet).
 
-Boundary join collects curves on admitted layers only (`Outside`, `Inside`, `Bohr`).
+Boundary join collects curves on admitted layers (`Outside`, `Inside`, `Bohr`) **plus** `LINE` entities on any other layer (except defpoints/bemassung) so open `Outside` chains can close via foreign segments. Those closing LINEs are flagged in `layerOutliers` / export `FOREIGN_LINE` warnings; non-admitted entities also appear in `schemeOutliers`.
 
 ---
 
