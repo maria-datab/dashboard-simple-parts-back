@@ -117,12 +117,22 @@ def extract_serial_any(txt):
     return val if val else None
 
 
+_AMOUNT_STK = re.compile(r"Stk\.?|Stück", re.IGNORECASE)
+_AMOUNT_X = re.compile(r"^\s*(\d+)\s*x\s*$", re.IGNORECASE)
+
+
+def _is_amount_text(text):
+    stripped = text.strip()
+    if _AMOUNT_STK.search(stripped):
+        return True
+    return bool(_AMOUNT_X.match(stripped))
+
+
 def split_shared_layer_texts(texts):
-    amount_keywords = re.compile(r"Stk\.|Stück", re.IGNORECASE)
     serial_texts = []
     amount_texts = []
     for t in texts:
-        if amount_keywords.search(t["text"]):
+        if _is_amount_text(t["text"]):
             amount_texts.append(t)
         else:
             serial_texts.append(t)
@@ -155,7 +165,11 @@ def _bbox_diagonal(pts):
 
 
 def _extract_amount(text):
-    match = re.search(r"(\d+)", text.strip())
+    stripped = text.strip()
+    x_match = _AMOUNT_X.match(stripped)
+    if x_match:
+        return x_match.group(1)
+    match = re.search(r"(\d+)", stripped)
     return match.group(1) if match else ""
 
 

@@ -38,7 +38,7 @@ pipenv run python dxf_manual_inspector.py path/to/file.dxf --text-position outsi
 1. `find_boundaries()` — Rhino-style join on admitted layers only.
 2. Exterior candidates — boundaries with a member on `Outside`; nested split by geometry.
 3. Inner propagation — nested `Outside`, plus `Inside` and `Bohr` boundaries inside an exterior inherit that part's metadata.
-4. All TEXT/MTEXT from any layer → `split_shared_layer_texts` (`Stk.` / `Stück` → amount; rest → serial).
+4. All TEXT/MTEXT from any layer → `split_shared_layer_texts` (`Stk.` / `Stück` / `Zx` / `Z x` → amount; rest → serial).
 5. Spatial assignment by `textPosition`:
    - **`inside`:** text insertion point inside boundary; amount prefers inside, then x-aligned with serial, then nearest center.
    - **`outside`:** text closest to any segment of the part boundary polygon (serials must lie outside all exteriors).
