@@ -40,6 +40,57 @@ def _call_claude_json(client: Anthropic, prompt: str) -> Dict[str, Any]:
     return json.loads(response_text)
 
 
+def _load_output_schema() -> Dict[str, Any]:
+    """Load the default scan output JSON schema."""
+    schema_path = Path(__file__).parent / "assets" / "scan-schema.json"
+    with open(schema_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _analyze_image_with_prompt(
+    image_b64: str, media_type: str, prompt_file: str, prompt_marker: str
+) -> Dict[str, Any]:
+    if not config.ANTHROPIC_API_KEY:
+        raise ValueError("ANTHROPIC_API_KEY is not set")
+
+    client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
+    prompt_template = _load_prompt_from_file(prompt_file, prompt_marker)
+    prompt = prompt_template.replace(
+        "{output_schema}", json.dumps(_load_output_schema(), indent=2)
+    )
+
+    message = client.messages.create(
+        model="claude-sonnet-4-5",
+        max_tokens=4096,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": image_b64,
+                        },
+                    },
+                    {"type": "text", "text": prompt},
+                ],
+            }
+        ],
+    )
+
+    response_text = _strip_json_fences(message.content[0].text)
+    return json.loads(response_text)
+
+
+def analyze_scan_page(image_b64: str, media_type: str) -> Dict[str, Any]:
+    """Return { parts: [...] } from one scanned plan-view page image."""
+    return _analyze_image_with_prompt(
+        image_b64, media_type, "scan-prompt.md", "SCAN_PROMPT"
+    )
+
+
 def parse_material(user_text: str, known_materials: list | None = None) -> str:
     client = Anthropic(api_key=config.ANTHROPIC_API_KEY)
     template = _load_prompt_from_file("material-parse-prompt.md", "MATERIAL_PARSE_PROMPT")

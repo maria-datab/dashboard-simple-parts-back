@@ -11,6 +11,7 @@ from dxf_automatic_inspector import inspect as inspect_automatic
 from dxf_manual_inspector import inspect as inspect_manual
 from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, run
+from scan_inspector import inspect as inspect_scan
 
 app = Flask(__name__)
 JOBS_DIR = os.path.join(os.path.dirname(__file__), "tmp", "jobs")
@@ -68,6 +69,24 @@ def inspect():
                 serial_position=serial_position,
             )
         return jsonify(result)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        if os.path.isfile(path):
+            os.remove(path)
+
+
+@app.post("/api/scan/analyze")
+def scan_analyze():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+
+    fd, path = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        upload.save(path)
+        return jsonify(inspect_scan(path))
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
     finally:
