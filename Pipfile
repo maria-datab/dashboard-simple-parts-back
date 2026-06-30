@@ -9,6 +9,7 @@ flask = "*"
 anthropic = "*"
 python-dotenv = "*"
 pymupdf = "*"
+pillow = "*"
 
 [dev-packages]
 
