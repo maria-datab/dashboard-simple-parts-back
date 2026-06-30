@@ -8,15 +8,17 @@ import re
 import sys
 
 from block_detection import find_block_inserts
-from boundary_detection import boundaries_for_api, find_boundaries
+from boundary_detection import (
+    LAYER_BOHR,
+    LAYER_INSIDE,
+    LAYER_OUTSIDE,
+    boundaries_for_api,
+    find_boundaries,
+    find_scheme_outliers,
+)
 
 MATERIAL = "FunderMAX"
 TOLERANCE = 0.01
-
-DEFAULT_EXTERIOR_LAYER = "ANSICHT Paneel"
-DEFAULT_SERIAL_LAYER = "ANSICHT Paneel Positionsnummer"
-DEFAULT_AMOUNT_LAYER = "ANSICHT Paneel Positionsnummer"
-DEFAULT_DRILL_LAYER = "FERTIGUNG Bohrungen"
 
 
 def _dist(a, b):
@@ -27,12 +29,6 @@ def _dist(a, b):
 
 def _max_y(pts):
     return max(p[1] for p in pts)
-
-
-def _top_left(pts, tol):
-    max_y = _max_y(pts)
-    top = [p for p in pts if abs(p[1] - max_y) < tol]
-    return min(top, key=lambda p: p[0])
 
 
 def _center(pts):
@@ -71,6 +67,37 @@ def _inside(pts, x, y, tol):
     return False
 
 
+def _dist_point_to_segment_sq(px, py, x0, y0, x1, y1):
+    dx = x1 - x0
+    dy = y1 - y0
+    if dx == 0.0 and dy == 0.0:
+        ddx = px - x0
+        ddy = py - y0
+        return ddx * ddx + ddy * ddy
+    t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / (dx * dx + dy * dy)))
+    ddx = px - (x0 + t * dx)
+    ddy = py - (y0 + t * dy)
+    return ddx * ddx + ddy * ddy
+
+
+def _closest_dist_to_boundary(pts, x, y):
+    if len(pts) < 2:
+        return float("inf")
+    min_sq = float("inf")
+    n = len(pts)
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        dist_sq = _dist_point_to_segment_sq(x, y, x0, y0, x1, y1)
+        if dist_sq < min_sq:
+            min_sq = dist_sq
+    return math.sqrt(min_sq)
+
+
+def _text_inside_any_exterior(exterior, x, y, tol):
+    return any(_inside(b["pts"], x, y, tol) for b in exterior)
+
+
 def _load_dxf(path):
     import ezdxf
 
@@ -83,16 +110,6 @@ def _load_dxf(path):
         if auditor.has_errors:
             print("Warning: DXF recovered with errors in {}".format(path), file=sys.stderr)
         return doc
-
-
-def extract_serial(txt):
-    match = re.search(r"(?<!\S)(\d+)(?!\S)", txt)
-    if match:
-        return match.group(1)
-    match = re.search(r"Pos\.?\s*(\d+)", txt)
-    if match:
-        return match.group(1)
-    return None
 
 
 def extract_serial_any(txt):
@@ -151,41 +168,56 @@ def _x_aligned_amount(amount_texts, serial_x, serial_y, x_tolerance):
     return min(pool, key=lambda t: abs(t["y"] - serial_y))
 
 
-def _assign_amount_for_boundary(ext, amount_texts, tolerance, serial_position, serial_ref):
+def _assign_amount_for_boundary(ext, amount_texts, tolerance, text_position, serial_ref):
     amount = ""
     matched_t = None
 
-    for t in amount_texts:
-        if _inside(ext["pts"], t["x"], t["y"], tolerance):
-            extracted = _extract_amount(t["text"])
-            if not extracted:
-                continue
-            amount = extracted
-            matched_t = t
-            break
-
-    if not amount and serial_position == "inside" and serial_ref:
-        paired = _x_aligned_amount(
-            amount_texts,
-            serial_ref["x"],
-            serial_ref["y"],
-            max(tolerance * 100, 1.0),
-        )
-        if paired:
-            extracted = _extract_amount(paired["text"])
-            if extracted:
+    if text_position == "inside":
+        for t in amount_texts:
+            if _inside(ext["pts"], t["x"], t["y"], tolerance):
+                extracted = _extract_amount(t["text"])
+                if not extracted:
+                    continue
                 amount = extracted
-                matched_t = paired
+                matched_t = t
+                break
 
-    if not amount and amount_texts:
-        center = _center(ext["pts"])
-        max_dist = max(_bbox_diagonal(ext["pts"]) * 2.0, 500.0)
-        within = [
+        if not amount and serial_ref:
+            paired = _x_aligned_amount(
+                amount_texts,
+                serial_ref["x"],
+                serial_ref["y"],
+                max(tolerance * 100, 1.0),
+            )
+            if paired:
+                extracted = _extract_amount(paired["text"])
+                if extracted:
+                    amount = extracted
+                    matched_t = paired
+
+        if not amount and amount_texts:
+            center = _center(ext["pts"])
+            max_dist = max(_bbox_diagonal(ext["pts"]) * 2.0, 500.0)
+            within = [
+                t for t in amount_texts
+                if _dist((t["x"], t["y"]), center) <= max_dist
+            ]
+            if within:
+                closest = min(within, key=lambda t: _dist((t["x"], t["y"]), center))
+                extracted = _extract_amount(closest["text"])
+                if extracted:
+                    amount = extracted
+                    matched_t = closest
+    else:
+        outside = [
             t for t in amount_texts
-            if _dist((t["x"], t["y"]), center) <= max_dist
+            if not _inside(ext["pts"], t["x"], t["y"], tolerance)
         ]
-        if within:
-            closest = min(within, key=lambda t: _dist((t["x"], t["y"]), center))
+        if outside:
+            closest = min(
+                outside,
+                key=lambda t: _closest_dist_to_boundary(ext["pts"], t["x"], t["y"]),
+            )
             extracted = _extract_amount(closest["text"])
             if extracted:
                 amount = extracted
@@ -194,21 +226,32 @@ def _assign_amount_for_boundary(ext, amount_texts, tolerance, serial_position, s
     return amount, matched_t
 
 
-def _assign_serials_above(exterior, serial_texts, tol):
+def _assign_serials_outside(exterior, serial_texts, tol):
     serials = {}
-    for t in serial_texts:
-        serial = extract_serial(t["text"])
-        if not serial:
-            continue
-        t_pt = (t["x"], t["y"])
-        candidates = sorted(
-            [b for b in exterior if b["id"] not in serials],
-            key=lambda b: _dist(t_pt, _top_left(b["pts"], tol)),
-        )
-        assigned = next((b for b in candidates if t_pt[1] >= _max_y(b["pts"])), None)
-        if assigned:
-            serials[assigned["id"]] = serial
-    return serials
+    serial_refs = {}
+    used_handles = set()
+
+    for b in exterior:
+        best_t = None
+        best_dist = float("inf")
+        for t in serial_texts:
+            if t["handle"] in used_handles:
+                continue
+            serial = extract_serial_any(t["text"])
+            if not serial:
+                continue
+            if _text_inside_any_exterior(exterior, t["x"], t["y"], tol):
+                continue
+            dist = _closest_dist_to_boundary(b["pts"], t["x"], t["y"])
+            if dist < best_dist:
+                best_dist = dist
+                best_t = t
+        if best_t:
+            serials[b["id"]] = extract_serial_any(best_t["text"])
+            serial_refs[b["id"]] = best_t
+            used_handles.add(best_t["handle"])
+
+    return serials, serial_refs
 
 
 def _assign_serials_inside(exterior, serial_texts, tol):
@@ -261,61 +304,63 @@ def _write_boundary_overrides(overrides, boundary, meta):
         overrides[handle] = dict(meta)
 
 
+def _collect_all_texts(doc):
+    texts = []
+    for entity in doc.modelspace():
+        dxftype = entity.dxftype()
+        if dxftype not in ("TEXT", "MTEXT"):
+            continue
+        text = entity.dxf.text.strip() if dxftype == "TEXT" else entity.plain_text().strip()
+        if not text:
+            continue
+        ins = entity.dxf.insert
+        texts.append({
+            "handle": str(entity.dxf.handle),
+            "text": text,
+            "x": float(ins.x),
+            "y": float(ins.y),
+        })
+    return sorted(texts, key=lambda t: (-t["y"], t["x"]))
+
+
+def _normalize_text_position(text_position, serial_position=None):
+    raw = serial_position if serial_position is not None else text_position
+    if raw in ("inside", "outside"):
+        return raw
+    if raw == "above":
+        return "outside"
+    return "inside"
+
+
 def inspect(
     path,
-    exterior_layer=DEFAULT_EXTERIOR_LAYER,
-    serial_layer=DEFAULT_SERIAL_LAYER,
-    amount_layer=DEFAULT_AMOUNT_LAYER,
-    drill_layer=DEFAULT_DRILL_LAYER,
-    serial_position="inside",
+    text_position="inside",
     tolerance=TOLERANCE,
+    *,
+    serial_position=None,
+    **_ignored,
 ):
+    text_position = _normalize_text_position(text_position, serial_position)
     doc = _load_dxf(path)
     all_boundaries = find_boundaries(doc, tolerance)
-    texts_by_layer = {}
+    scheme_outliers = find_scheme_outliers(doc)
 
-    for entity in doc.modelspace():
-        layer = entity.dxf.layer
-        dxftype = entity.dxftype()
+    all_texts = _collect_all_texts(doc)
+    serial_texts, amount_texts = split_shared_layer_texts(all_texts)
+    amount_texts = list(amount_texts)
 
-        if dxftype in ("TEXT", "MTEXT"):
-            text = entity.dxf.text.strip() if dxftype == "TEXT" else entity.plain_text().strip()
-            if not text:
-                continue
-            ins = entity.dxf.insert
-            texts_by_layer.setdefault(layer, []).append({
-                "handle": str(entity.dxf.handle),
-                "text": text,
-                "x": float(ins.x),
-                "y": float(ins.y),
-            })
-
-    exterior_candidates = [b for b in all_boundaries if _boundary_on_layer(b, exterior_layer)]
+    exterior_candidates = [b for b in all_boundaries if _boundary_on_layer(b, LAYER_OUTSIDE)]
     exterior, nested_exterior = _separate_nested_exteriors(exterior_candidates, tolerance)
     exterior = sorted(exterior, key=lambda b: (-_max_y(b["pts"]), _center(b["pts"])[0]))
 
-    drill_boundaries = [b for b in all_boundaries if _boundary_on_layer(b, drill_layer)]
-    inner = nested_exterior + drill_boundaries
+    inside_boundaries = [b for b in all_boundaries if _boundary_on_layer(b, LAYER_INSIDE)]
+    drill_boundaries = [b for b in all_boundaries if _boundary_on_layer(b, LAYER_BOHR)]
+    inner = nested_exterior + inside_boundaries + drill_boundaries
 
-    if serial_layer == amount_layer and serial_position == "inside":
-        all_texts = sorted(
-            texts_by_layer.get(serial_layer, []),
-            key=lambda t: (-t["y"], t["x"]),
-        )
-        serial_texts, amount_texts = split_shared_layer_texts(all_texts)
-        amount_texts = list(amount_texts)
-    else:
-        serial_texts = sorted(
-            texts_by_layer.get(serial_layer, []),
-            key=lambda t: (-t["y"], t["x"]),
-        )
-        amount_texts = list(texts_by_layer.get(amount_layer, []))
-
-    if serial_position == "inside":
+    if text_position == "inside":
         serials, serial_refs = _assign_serials_inside(exterior, serial_texts, tolerance)
     else:
-        serials = _assign_serials_above(exterior, serial_texts, tolerance)
-        serial_refs = {}
+        serials, serial_refs = _assign_serials_outside(exterior, serial_texts, tolerance)
 
     overrides = {}
 
@@ -324,7 +369,7 @@ def inspect(
             ext,
             amount_texts,
             tolerance,
-            serial_position,
+            text_position,
             serial_refs.get(ext["id"]),
         )
 
@@ -347,27 +392,25 @@ def inspect(
         "metadataOverrides": overrides,
         "blockInserts": find_block_inserts(doc),
         "boundaries": boundaries_for_api(doc, tolerance, raw=all_boundaries),
+        "schemeOutliers": scheme_outliers,
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description="Inspect DXF part metadata from layers.")
     parser.add_argument("path", help="Input DXF file")
-    parser.add_argument("--exterior-layer", default=DEFAULT_EXTERIOR_LAYER)
-    parser.add_argument("--serial-layer", default=DEFAULT_SERIAL_LAYER)
-    parser.add_argument("--amount-layer", default=DEFAULT_AMOUNT_LAYER)
-    parser.add_argument("--drill-layer", default=DEFAULT_DRILL_LAYER)
-    parser.add_argument("--serial-position", choices=("inside", "above"), default="inside")
+    parser.add_argument(
+        "--text-position",
+        choices=("inside", "outside", "above"),
+        default="inside",
+        help="Metadata text placement relative to part boundary (above is legacy alias for outside)",
+    )
     parser.add_argument("--tolerance", type=float, default=TOLERANCE)
     args = parser.parse_args()
 
     result = inspect(
         args.path,
-        exterior_layer=args.exterior_layer,
-        serial_layer=args.serial_layer,
-        amount_layer=args.amount_layer,
-        drill_layer=args.drill_layer,
-        serial_position=args.serial_position,
+        text_position=args.text_position,
         tolerance=args.tolerance,
     )
     print(json.dumps(result, indent=2, ensure_ascii=False))

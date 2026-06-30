@@ -2,7 +2,7 @@
 
 Flask API and Python DXF export pipeline. Reads client DXF files with embedded curve metadata (**Nr**, **Mat**, **Anz**), applies user corrections from the frontend chat, optionally normalizes material text via Claude, and writes per-quantity CNC DXFs plus CSV reports.
 
-A separate **`dxf_inspector`** module infers part metadata from label geometry in client DXFs that do not ship with XData (e.g. JAF layouts). See [dxf_inspector](#dxf_inspector) below.
+A separate **`dxf_manual_inspector`** module infers part metadata from label text in client DXFs. See [dxf_inspector_README.md](dxf_inspector_README.md).
 
 ## Running locally
 
@@ -64,11 +64,11 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 
 | File | Role |
 |------|------|
-| `app.py` | **Flask HTTP layer.** `POST /api/chat` classifies chat messages via `parse_chat_intent()`. `POST /api/process` creates a UUID job folder, saves the uploaded DXF, parses form fields, optionally calls `parse_material()` when the user typed a material answer, runs `main.run()`, returns file lists and `jobId`. |
+| `app.py` | **Flask HTTP layer.** `POST /api/chat` classifies chat messages. `POST /api/inspect` runs DXF part detection and metadata assignment. `POST /api/process` creates a UUID job folder, saves the uploaded DXF, runs `main.run()`, returns file lists and `jobId`. |
+| `dxf_manual_inspector.py` | **DXF metadata inspector.** Fixed layer scheme (`Outside` / `Inside` / `Bohr`), text-to-boundary assignment, `schemeOutliers`. See [dxf_inspector_README.md](dxf_inspector_README.md). |
 | `main.py` | **Core export pipeline.** Reads closed curves from a DXF with `ezdxf`, extracts Nr/Mat/Anz from XData, merges chat overrides, filters by export material, writes one DXF per unit (`{Nr}_{1}.dxf`, `{Nr}_{2}.dxf`, …) on CNC layers `OUTSIDE_MASS_T201_Z10` and `OUTSIDE_MASS_FINAL_T202_ZM02`, and emits three semicolon-delimited CSV reports. Can also run standalone via `pipenv run export` using `INPUT_DXF` / `OUTPUT_DIR` at the top of the file. |
 | `dxf_writer.py` | **Low-level DXF writer** (AC1015, ASCII). Builds HEADER, TABLES, BLOCKS, ENTITIES from primitive tuples (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE3D`). Used by `main.export_two_layer_dxf()` to duplicate geometry on rough + final layers. No dependency on Rhino or ezdxf for writing. |
 | `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` and `parse_chat_intent()` are used by the Simple Parts upload flow. |
-| `dxf_inspector.py` | **DXF metadata inspector.** Detects closed part boundaries and assigns Nr / Mat / Anz from nearby or contained label text. Standalone tooling — not wired into the Flask API yet. See [dxf_inspector](#dxf_inspector). |
 | `config.py` | Loads `.env` via `python-dotenv`; exposes `ANTHROPIC_API_KEY`. |
 
 ### Root — configuration & dependencies
@@ -114,7 +114,7 @@ Sample client DXF files for manual testing and CLI export. Not used automaticall
 
 ### `input/JAF/`
 
-Sample JAF client DXFs for exercising `dxf_inspector.py`. Not used automatically by the API.
+Sample JAF client DXFs (legacy layer names). MSD-format files should use `Outside` / `Inside` / `Bohr`.
 
 | File | Purpose |
 |------|---------|
