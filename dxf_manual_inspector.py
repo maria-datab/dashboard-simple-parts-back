@@ -17,8 +17,8 @@ from boundary_detection import (
     find_scheme_outliers,
 )
 
-MATERIAL = "FunderMAX"
 TOLERANCE = 0.01
+_MATERIAL_PATTERN = re.compile(r"Material\s*[=:]\s*(.+)", re.IGNORECASE)
 
 
 def _dist(a, b):
@@ -117,12 +117,60 @@ def extract_serial_any(txt):
     return val if val else None
 
 
+_AMOUNT_STK = re.compile(r"Stk\.?|Stück", re.IGNORECASE)
+_AMOUNT_X = re.compile(r"^\s*(\d+)\s*x\s*$", re.IGNORECASE)
+
+
+def _is_amount_text(text):
+    stripped = text.strip()
+    if _AMOUNT_STK.search(stripped):
+        return True
+    return bool(_AMOUNT_X.match(stripped))
+
+
+def _clean_material_value(raw):
+    value = raw.strip()
+    if not value:
+        return ""
+    value = re.split(r"\\P", value, maxsplit=1)[0].strip()
+    return value
+
+
+def _material_from_text(text):
+    match = _MATERIAL_PATTERN.search(text)
+    if not match:
+        return ""
+    return _clean_material_value(match.group(1))
+
+
+def find_file_material(texts):
+    """Return a single material from Material= / Material: labels in file text, or empty string."""
+    found = []
+    for t in texts:
+        val = _material_from_text(t["text"])
+        if val:
+            found.append(val)
+    if not found:
+        return ""
+
+    unique = []
+    seen = set()
+    for value in found:
+        key = re.sub(r"\s+", "", value).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(value)
+    if len(unique) == 1:
+        return unique[0]
+    return ""
+
+
 def split_shared_layer_texts(texts):
-    amount_keywords = re.compile(r"Stk\.|Stück", re.IGNORECASE)
     serial_texts = []
     amount_texts = []
     for t in texts:
-        if amount_keywords.search(t["text"]):
+        if _is_amount_text(t["text"]):
             amount_texts.append(t)
         else:
             serial_texts.append(t)
@@ -155,7 +203,11 @@ def _bbox_diagonal(pts):
 
 
 def _extract_amount(text):
-    match = re.search(r"(\d+)", text.strip())
+    stripped = text.strip()
+    x_match = _AMOUNT_X.match(stripped)
+    if x_match:
+        return x_match.group(1)
+    match = re.search(r"(\d+)", stripped)
     return match.group(1) if match else ""
 
 
@@ -346,6 +398,7 @@ def inspect(
     scheme_outliers = find_scheme_outliers(doc)
 
     all_texts = _collect_all_texts(doc)
+    file_material = find_file_material(all_texts)
     serial_texts, amount_texts = split_shared_layer_texts(all_texts)
     amount_texts = list(amount_texts)
 
@@ -378,7 +431,7 @@ def inspect(
 
         meta = {
             "nr": serials.get(ext["id"], ""),
-            "mat": MATERIAL,
+            "mat": file_material,
             "anz": amount,
         }
         _write_boundary_overrides(overrides, ext, meta)
@@ -390,6 +443,7 @@ def inspect(
 
     return {
         "metadataOverrides": overrides,
+        "fileMaterial": file_material or None,
         "blockInserts": find_block_inserts(doc),
         "boundaries": boundaries_for_api(doc, tolerance, raw=all_boundaries),
         "schemeOutliers": scheme_outliers,
