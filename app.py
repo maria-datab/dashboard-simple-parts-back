@@ -7,7 +7,9 @@ from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
+from compute_service import ComputeServiceError, create_service
 from dxf_manual_inspector import inspect as inspect_dxf
+from dxf_serializer import is_3d_dxf, normalize_summoned_layers_for_export
 from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, run
 from scan_inspector import inspect as inspect_scan
@@ -93,8 +95,19 @@ def process():
             if not ov.get("mat"):
                 ov["mat"] = default_material
 
+    input_path = os.path.join(job_dir, "input.dxf")
+
+    if is_3d_dxf(input_path):
+        summoned_path = os.path.join(job_dir, "summoned_flat.dxf")
+        try:
+            create_service().summon_flat_dxf(input_path, summoned_path)
+            normalize_summoned_layers_for_export(summoned_path)
+            input_path = summoned_path
+        except ComputeServiceError as exc:
+            return jsonify({"error": str(exc)}), 500
+
     run(
-        os.path.join(job_dir, "input.dxf"),
+        input_path,
         output_dir,
         DEFAULT_TOLERANCE,
         metadata_overrides=overrides,

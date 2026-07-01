@@ -1,8 +1,11 @@
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+_BACK_DIR = Path(__file__).resolve().parent
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
@@ -13,3 +16,19 @@ SCAN_ENHANCE_CONTRAST = os.getenv("SCAN_ENHANCE_CONTRAST", "true").lower() in (
     "true",
     "yes",
 )
+
+COMPUTE_BASE_URL = os.getenv("COMPUTE_BASE_URL", "http://127.0.0.1:5000/").rstrip("/")
+COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY", "")
+COMPUTE_TIMEOUT_SECONDS = float(os.getenv("COMPUTE_TIMEOUT_SECONDS", "180"))
+
+DEFINITIONS_DIR = _BACK_DIR / os.getenv("DEFINITIONS_DIR", "definitions")
+DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2d")
+
+SUMMON_FILE_PARAM = "serialized_file"
+SUMMON_FILENAME_PARAM = "file_name"
+SUMMON_OUTPUT_PARAM = "Tx"
+
+
+def definition_gh_path(definition_id: str | None = None) -> Path:
+    definition_id = definition_id or DEFAULT_DEFINITION_ID
+    return DEFINITIONS_DIR / f"{definition_id}.gh"
