@@ -31,30 +31,33 @@ app.py (Flask)
 
 main.py
   ├── read_dxf()        → ezdxf: closed boundaries + XData metadata
-  └── run()             → filter by material, export × quantity, write CSVs
+  └── run()             → group by material, export × quantity per folder, write CSVs
 
 dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 ```
 
-**Per-job storage:** `tmp/jobs/<uuid>/input.dxf` and `tmp/jobs/<uuid>/output/` (DXFs + CSVs). This folder is gitignored.
+**Per-job storage:** `tmp/jobs/<uuid>/input.dxf` and `tmp/jobs/<uuid>/output/Export/<Material>/` (DXFs + CSVs per material). This folder is gitignored.
 
 ## API
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/chat` | JSON body: `message`, `chatStep`, `parts`, `knownMaterials` → intent JSON (`process_yes`, `process_no`, `modify`, `other`) |
-| `POST` | `/api/process` | Multipart form: `file` (DXF), `exportMaterial`, `metadataOverrides` (JSON map handle → `{nr, mat}`), optional `materialText` |
+| `POST` | `/api/process` | Multipart form: `file` (DXF), `metadataOverrides` (JSON map handle → `{nr, mat}`), optional `materialText`, optional `onlyComplete` |
 | `GET` | `/api/jobs/<jobId>/files/<filename>` | Download one exported file |
-| `GET` | `/api/jobs/<jobId>/download` | Download `export.zip` (all outputs) |
+| `GET` | `/api/jobs/<jobId>/download` | Download `export.zip` (all materials under `Export/`) |
 
 **`POST /api/process` response:**
 
 ```json
 {
   "jobId": "uuid",
-  "exportMaterial": "3-Schicht",
-  "dxfFiles": ["4286_1.dxf", "4286_2.dxf"],
-  "csvFiles": ["exported_dxf_files.csv", "parts_overview.csv", "assignment_warnings.csv"]
+  "dxfFiles": ["Export/3-Schicht/4286_1.dxf", "Export/3-Schicht/4286_2.dxf"],
+  "csvFiles": [
+    "Export/3-Schicht/exported_dxf_files.csv",
+    "Export/3-Schicht/parts_overview.csv",
+    "Export/3-Schicht/assignment_warnings.csv"
+  ]
 }
 ```
 
@@ -66,7 +69,7 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 |------|------|
 | `app.py` | **Flask HTTP layer.** `POST /api/chat` classifies chat messages. `POST /api/inspect` runs DXF part detection and metadata assignment. `POST /api/process` creates a UUID job folder, saves the uploaded DXF, runs `main.run()`, returns file lists and `jobId`. |
 | `dxf_manual_inspector.py` | **DXF metadata inspector.** Fixed layer scheme (`Outside` / `Inside` / `Bohr`), text-to-boundary assignment, `schemeOutliers`. See [dxf_inspector_README.md](dxf_inspector_README.md). |
-| `main.py` | **Core export pipeline.** Reads closed curves from a DXF with `ezdxf`, extracts Nr/Mat/Anz from XData, merges chat overrides, filters by export material, writes one DXF per unit (`{Nr}_{1}.dxf`, `{Nr}_{2}.dxf`, …) on CNC layers `OUTSIDE_MASS_T201_Z10` and `OUTSIDE_MASS_FINAL_T202_ZM02`, and emits three semicolon-delimited CSV reports. Can also run standalone via `pipenv run export` using `INPUT_DXF` / `OUTPUT_DIR` at the top of the file. |
+| `main.py` | **Core export pipeline.** Reads closed curves from a DXF with `ezdxf`, extracts Nr/Mat/Anz from XData, merges chat overrides, groups parts by material into `Export/<Material>/`, writes one DXF per unit (`{Nr}_{1}.dxf`, `{Nr}_{2}.dxf`, …) on CNC layers `OUTSIDE_MASS_T201_Z10` and `OUTSIDE_MASS_FINAL_T202_ZM02`, and emits three semicolon-delimited CSV reports per material folder. Can also run standalone via `pipenv run export` using `INPUT_DXF` / `OUTPUT_DIR` at the top of the file. |
 | `dxf_writer.py` | **Low-level DXF writer** (AC1015, ASCII). Builds HEADER, TABLES, BLOCKS, ENTITIES from primitive tuples (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE3D`). Used by `main.export_two_layer_dxf()` to duplicate geometry on rough + final layers. No dependency on Rhino or ezdxf for writing. |
 | `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` and `parse_chat_intent()` are used by the Simple Parts upload flow. |
 | `config.py` | Loads `.env` via `python-dotenv`; exposes `ANTHROPIC_API_KEY`. |
@@ -138,12 +141,15 @@ For each **closed boundary** in model space (circle, closed LWPOLYLINE/POLYLINE,
 3. **Apply default material** if the user typed one and a part still has no Mat.
 4. **Parse quantity** from Anz (first integer; default 1).
 5. **Record warnings** for missing Nr, Anz, or Mat in `assignment_warnings.csv`.
-6. **Skip** curves whose material does not match `export_material` (whitespace-insensitive comparison).
-7. **Export** matching curves: one DXF per unit, same geometry on rough + final CNC layers.
-8. **Write CSVs:**
+6. **Skip** curves with no material (parts missing Mat are not exported).
+7. **Group** remaining curves by normalized material (whitespace-insensitive) into `Export/<Material>/`.
+8. **Export** each group: one DXF per unit, same geometry on rough + final CNC layers.
+9. **Write CSVs** (one set per material folder):
    - `exported_dxf_files.csv` — one row per generated DXF
-   - `parts_overview.csv` — one row per source curve
-   - `assignment_warnings.csv` — metadata problems
+   - `parts_overview.csv` — one row per source curve in that material
+   - `assignment_warnings.csv` — metadata problems for that material
+
+`GET /api/jobs/<jobId>/download` zips the entire `Export/` tree, preserving one subfolder per material.
 
 ## DXF metadata format
 
@@ -175,7 +181,7 @@ The LLM is called **only during export**, and only when the frontend sends `mate
 - **Function:** `parse_material()` in `llm.py`
 - **Model:** Claude Sonnet (`claude-sonnet-4-5`)
 - **Input:** user's free-text answer + known materials from overrides
-- **Output:** canonical material string applied to `exportMaterial` and parts missing Mat
+- **Output:** canonical material string used as `default_material` for parts still missing Mat
 
 The DXF file itself is never sent to the LLM.
 
