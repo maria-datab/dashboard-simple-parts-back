@@ -16,6 +16,7 @@ pillow = "*"
 [scripts]
 export = "python main.py"
 serve = "python app.py"
+serialize-dxf = "python dxf_serializer.py"
 
 [requires]
 python_version = "3.14"
