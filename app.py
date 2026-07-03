@@ -14,7 +14,7 @@ from dxf_manual_inspector import inspect as inspect_dxf
 from dxf_serializer import is_3d_dxf, merge_summoned_layer_dxfs, normalize_summoned_layers_for_export
 from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, run
-from scan_inspector import inspect as inspect_scan
+from scan_inspector import apply_drill_diameter, inspect as inspect_scan
 
 app = Flask(__name__)
 JOBS_DIR = os.path.join(os.path.dirname(__file__), "tmp", "jobs")
@@ -74,6 +74,21 @@ def scan_analyze():
     finally:
         if os.path.isfile(path):
             os.remove(path)
+
+
+@app.post("/api/scan/apply-drill-diameter")
+def scan_apply_drill_diameter():
+    body = request.get_json(silent=True) or {}
+    parts_by_page = body.get("partsByPage")
+    drill_diameter_mm = body.get("drillDiameterMm")
+    if not parts_by_page:
+        return jsonify({"error": "Missing partsByPage"}), 400
+    if drill_diameter_mm is None:
+        return jsonify({"error": "Missing drillDiameterMm"}), 400
+    try:
+        return jsonify(apply_drill_diameter(parts_by_page, drill_diameter_mm))
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
 
 
 @app.post("/api/compute/summon-debug")
@@ -161,8 +176,8 @@ def process():
 
     try:
         overrides = json.loads(request.form.get("metadataOverrides") or "{}")
-    except json.JSONDecodeError:
-        raise
+    except json.JSONDecodeError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     material_text = request.form.get("materialText")
     only_complete = request.form.get("onlyComplete", "").lower() in ("true", "1", "yes")

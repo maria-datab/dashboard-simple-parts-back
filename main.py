@@ -233,6 +233,23 @@ def read_dxf(path, tolerance=DEFAULT_TOLERANCE):
             print("Warning: DXF recovered with errors in {}".format(path))
 
     block_inserts = find_block_inserts(doc)
+    for entity in doc.modelspace().query("CIRCLE"):
+        if (entity.dxf.layer or "0") != "Bohr":
+            continue
+        handle = str(entity.dxf.handle)
+        center = entity.dxf.center
+        block_inserts.append({
+            "id": handle,
+            "handle": handle,
+            "name": "DRILL",
+            "layer": "Bohr",
+            "x": float(center.x),
+            "y": float(center.y),
+            "rotation": 0.0,
+            "xScale": 1.0,
+            "yScale": 1.0,
+            "radius": float(entity.dxf.radius),
+        })
     curves = []
 
     for boundary in find_boundaries(doc, tolerance):
@@ -300,27 +317,47 @@ def export_two_layer_dxf(filepath, export_primitives, tolerance, layer_rough, la
     return "OK_CUSTOM_DXF_WRITER" if success else "FAILED"
 
 
-def _append_cross_markers(path, inserts):
-    if not inserts:
+def _append_markers(path, markers):
+    if not markers:
         return
     import ezdxf
+    from boundary_detection import LAYER_BOHR
 
     doc = ezdxf.readfile(path)
-    if "BLOCK_MARKERS" not in doc.layers:
-        doc.layers.new("BLOCK_MARKERS")
-    if "CROSS" not in doc.blocks:
-        blk = doc.blocks.new("CROSS")
-        h = 20.0
-        blk.add_line((-h, 0), (h, 0))
-        blk.add_line((0, -h), (0, h))
     msp = doc.modelspace()
-    for ins in inserts:
-        msp.add_blockref(
-            "CROSS",
-            (ins["x"], ins["y"]),
-            dxfattribs={"layer": "BLOCK_MARKERS", "rotation": ins.get("rotation") or 0},
-        )
+    crosses = [m for m in markers if not m.get("radius")]
+    circles = [m for m in markers if m.get("radius")]
+
+    if circles:
+        if LAYER_BOHR not in doc.layers:
+            doc.layers.new(LAYER_BOHR)
+        for marker in circles:
+            msp.add_circle(
+                (marker["x"], marker["y"]),
+                float(marker["radius"]),
+                dxfattribs={"layer": LAYER_BOHR},
+            )
+
+    if crosses:
+        if "BLOCK_MARKERS" not in doc.layers:
+            doc.layers.new("BLOCK_MARKERS")
+        if "CROSS" not in doc.blocks:
+            blk = doc.blocks.new("CROSS")
+            h = 20.0
+            blk.add_line((-h, 0), (h, 0))
+            blk.add_line((0, -h), (0, h))
+        for ins in crosses:
+            msp.add_blockref(
+                "CROSS",
+                (ins["x"], ins["y"]),
+                dxfattribs={"layer": "BLOCK_MARKERS", "rotation": ins.get("rotation") or 0},
+            )
+
     doc.saveas(path)
+
+
+def _append_cross_markers(path, inserts):
+    _append_markers(path, inserts)
 
 
 def is_complete_metadata(nr, anz, mat):
@@ -520,7 +557,7 @@ def run(input_path, output_dir, tolerance, metadata_overrides=None, default_mate
 
                 if status.startswith("OK"):
                     exported_count += 1
-                    _append_cross_markers(filepath, item["markers"])
+                    _append_markers(filepath, item["markers"])
                 else:
                     failed_export_count += 1
 
