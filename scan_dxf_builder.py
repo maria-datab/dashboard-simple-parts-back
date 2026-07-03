@@ -5,8 +5,8 @@ import math
 import ezdxf
 
 PANEL_GAP = 1000
-EXTERIOR_LAYER = "ANSICHT Paneel"
-DRILL_LAYER = "FERTIGUNG Bohrungen"
+EXTERIOR_LAYER = "Outside"
+DRILL_LAYER = "Bohr"
 DIM_LAYER = "SCAN Bemassung"
 XDATA_APP = "SIMPLEPARTS"
 
@@ -81,10 +81,11 @@ def _outer_dimensions(msp, w, h, panel_rotation, ox, oy, text_h):
     _add_dimension(msp, -off, 0, -off, h, h, 90, panel_rotation, ox, oy, text_h)
 
 
-def build_scan_dxf(parts_by_page):
+def build_scan_dxf(parts_by_page, drill_diameter_mm=None):
     """
     parts_by_page: list of pages, each page a list of part dicts
     (width, height, rotation, holes, subdimensions, nr, mat, anz).
+    drill_diameter_mm: when set, Bohr circles at that diameter; else HOLE block refs.
     """
     doc = ezdxf.new()
     _ensure_dashed_linetype(doc)
@@ -94,10 +95,12 @@ def build_scan_dxf(parts_by_page):
         doc.layers.new(DRILL_LAYER)
     if DIM_LAYER not in doc.layers:
         doc.layers.new(DIM_LAYER)
-    if "HOLE" not in doc.blocks:
+    use_circles = drill_diameter_mm is not None and drill_diameter_mm > 0
+    if not use_circles and "HOLE" not in doc.blocks:
         doc.blocks.new("HOLE").add_circle((0, 0), 1)
 
     msp = doc.modelspace()
+    drill_radius = float(drill_diameter_mm) / 2.0 if use_circles else 0.0
     page_y = 0.0
 
     for page_parts in parts_by_page:
@@ -122,9 +125,17 @@ def build_scan_dxf(parts_by_page):
                 if hole.get("x") is None or hole.get("y") is None:
                     continue
                 hx, hy = _place(hole["x"], hole["y"], rotation, cursor_x, page_y)
-                msp.add_blockref(
-                    "HOLE", (hx, hy), dxfattribs={"layer": DRILL_LAYER}
-                )
+                if use_circles:
+                    circle = msp.add_circle(
+                        (hx, hy), drill_radius, dxfattribs={"layer": DRILL_LAYER}
+                    )
+                    _attach_xdata(
+                        circle, part.get("nr"), part.get("mat"), part.get("anz")
+                    )
+                else:
+                    msp.add_blockref(
+                        "HOLE", (hx, hy), dxfattribs={"layer": DRILL_LAYER}
+                    )
 
             _outer_dimensions(msp, w, h, rotation, cursor_x, page_y, text_h)
 
