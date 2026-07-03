@@ -21,8 +21,19 @@ SCAN_ENHANCE_CONTRAST = os.getenv("SCAN_ENHANCE_CONTRAST", "true").lower() in (
     "yes",
 )
 
-COMPUTE_BASE_URL = os.getenv("COMPUTE_BASE_URL", "http://127.0.0.1:5000/").rstrip("/")
-COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY", "")
+RUN_LOCALLY = os.getenv("RUN_LOCALLY", "true").lower() in ("1", "true", "yes")
+
+if RUN_LOCALLY:
+    COMPUTE_BASE_URL = os.getenv(
+        "COMPUTE_BASE_URL_LOCAL", "http://127.0.0.1:5000"
+    ).rstrip("/")
+    COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_LOCAL", "")
+else:
+    COMPUTE_BASE_URL = os.getenv(
+        "COMPUTE_BASE_URL_PROD", "http://13.51.80.211"
+    ).rstrip("/")
+    COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_PROD", "")
+
 COMPUTE_TIMEOUT_SECONDS = float(os.getenv("COMPUTE_TIMEOUT_SECONDS", "180"))
 
 DEFINITIONS_DIR = _BACK_DIR / os.getenv("DEFINITIONS_DIR", "definitions")

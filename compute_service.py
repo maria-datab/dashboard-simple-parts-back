@@ -1,12 +1,39 @@
 # Rhino.Compute client for simple-parts-summon2d (3D flatten on export only).
 
 import json
+import os
+import time
 from pathlib import Path
 from typing import Any
 from urllib import error, request
 
 import config
 from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs
+
+# #region agent log
+_DEBUG_LOG = os.path.normpath(
+    os.path.join(os.path.dirname(__file__), "..", "debug-8bfa73.log")
+)
+
+
+def _agent_log(hypothesis_id: str, location: str, message: str, data: dict | None = None, run_id: str = "pre-fix") -> None:
+    try:
+        payload = {
+            "sessionId": "8bfa73",
+            "runId": run_id,
+            "hypothesisId": hypothesis_id,
+            "location": location,
+            "message": message,
+            "data": data or {},
+            "timestamp": int(time.time() * 1000),
+        }
+        with open(_DEBUG_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(payload) + "\n")
+    except OSError:
+        pass
+
+
+# #endregion
 
 GH_SCALAR_PATH = "{0}"
 
@@ -30,6 +57,39 @@ class ComputeService:
 
     def solve_summon2d(self, file_path: str, filename: str | None = None) -> dict[str, str]:
         """Send base64 CAD file to GH; return per-layer base64 flat DXFs."""
+        response_data = self._solve_summon2d_response(file_path, filename=filename)
+        return self._extract_layer_outputs(response_data)
+
+    def debug_summon2d(self, file_path: str, filename: str | None = None) -> dict[str, Any]:
+        """Run summon2d and return a routing summary (param names, types, string previews)."""
+        filename = filename or Path(file_path).name
+        serialized = encode_file_to_base64(file_path)
+        response_data = self._solve_summon2d_response(file_path, filename=filename)
+        return {
+            "computeBaseUrl": self.compute_base_url,
+            "definition": self.definition_path.name,
+            "inputs": [
+                {
+                    "paramName": config.SUMMON_FILE_PARAM,
+                    "type": "System.String",
+                    "dataLength": len(serialized),
+                    "preview": serialized[:120],
+                },
+                {
+                    "paramName": config.SUMMON_FILENAME_PARAM,
+                    "type": "System.String",
+                    "dataLength": len(filename),
+                    "preview": filename,
+                },
+            ],
+            "outputs": self._summarize_gh_values(response_data),
+            "expectedOutputs": list(config.SUMMON_LAYER_OUTPUTS),
+            "routing": self._summarize_routing(response_data),
+            "errors": [str(message) for message in (response_data.get("errors") or response_data.get("Errors") or [])],
+            "warnings": [str(message) for message in (response_data.get("warnings") or response_data.get("Warnings") or [])],
+        }
+
+    def _solve_summon2d_response(self, file_path: str, filename: str | None = None) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
 
@@ -58,7 +118,25 @@ class ComputeService:
             },
         )
         response_data = self._finalize_solve_response(payload)
-        return self._extract_layer_outputs(response_data)
+        # #region agent log
+        values_out = response_data.get("values") or response_data.get("Values") or []
+        errors = response_data.get("errors") or response_data.get("Errors") or []
+        warnings = response_data.get("warnings") or response_data.get("Warnings") or []
+        _agent_log(
+            "H1",
+            "compute_service.py:solve_summon2d",
+            "compute response summary",
+            {
+                "computeBaseUrl": self.compute_base_url,
+                "outputParamNames": [v.get("ParamName") for v in values_out],
+                "errorCount": len(errors),
+                "warningCount": len(warnings),
+                "errorSample": [str(m)[:200] for m in errors[:2]],
+                "warningSample": [str(m)[:200] for m in warnings[:2]],
+            },
+        )
+        # #endregion
+        return response_data
 
     def summon_flat_dxf(
         self, input_path: str, output_path: str, filename: str | None = None
@@ -75,10 +153,80 @@ class ComputeService:
                 layer_b64[param_name] = text
         if not layer_b64:
             names = ", ".join(config.SUMMON_LAYER_OUTPUTS)
-            raise ComputeServiceError(f"Compute returned no data for any layer output ({names})")
+            detail = self._summarize_gh_messages(payload)
+            msg = f"Compute returned no data for any layer output ({names})"
+            if detail:
+                msg = f"{msg}. {detail}"
+            # #region agent log
+            _agent_log(
+                "H2",
+                "compute_service.py:_extract_layer_outputs",
+                "empty layer outputs",
+                {"detail": detail, "layerNames": list(config.SUMMON_LAYER_OUTPUTS)},
+            )
+            # #endregion
+            raise ComputeServiceError(msg)
         return layer_b64
 
+    @staticmethod
+    def _summarize_gh_messages(payload: dict[str, Any]) -> str:
+        messages: list[str] = []
+        for key in ("errors", "Errors", "warnings", "Warnings"):
+            messages.extend(str(message) for message in (payload.get(key) or []))
+        if not messages:
+            return ""
+        unique = list(dict.fromkeys(messages))
+        sample = unique[:3]
+        suffix = f" (+{len(unique) - len(sample)} more)" if len(unique) > len(sample) else ""
+        return "Grasshopper: " + "; ".join(sample) + suffix
+
     def _try_extract_output_text(self, payload: dict[str, Any], param_name: str) -> str | None:
+        return self._try_extract_output_text_static(payload, param_name)
+
+    @staticmethod
+    def _summarize_gh_values(payload: dict[str, Any], preview_chars: int = 120) -> list[dict[str, Any]]:
+        summarized: list[dict[str, Any]] = []
+        for output in payload.get("values") or payload.get("Values") or []:
+            param_name = output.get("ParamName")
+            inner_tree = output.get("InnerTree") or {}
+            branches: list[dict[str, Any]] = []
+            for branch_path, leaves in inner_tree.items():
+                for index, leaf in enumerate(leaves):
+                    data = leaf.get("data")
+                    entry: dict[str, Any] = {
+                        "branch": branch_path,
+                        "index": index,
+                        "type": leaf.get("type"),
+                        "hasData": data is not None and str(data).strip() != "",
+                    }
+                    if entry["hasData"]:
+                        text = str(data)
+                        entry["dataLength"] = len(text)
+                        entry["preview"] = text[:preview_chars]
+                    branches.append(entry)
+            summarized.append(
+                {
+                    "paramName": param_name,
+                    "branchCount": len(branches),
+                    "branches": branches,
+                }
+            )
+        return summarized
+
+    @staticmethod
+    def _summarize_routing(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        routing: dict[str, dict[str, Any]] = {}
+        for param_name in config.SUMMON_LAYER_OUTPUTS:
+            text = ComputeService._try_extract_output_text_static(payload, param_name)
+            routing[param_name] = {
+                "hasData": bool(text),
+                "dataLength": len(text) if text else 0,
+                "preview": text[:120] if text else "",
+            }
+        return routing
+
+    @staticmethod
+    def _try_extract_output_text_static(payload: dict[str, Any], param_name: str) -> str | None:
         for output in payload.get("values") or payload.get("Values") or []:
             if output.get("ParamName") != param_name:
                 continue
@@ -107,9 +255,25 @@ class ComputeService:
             parsed = self._parse_grasshopper_response(detail)
             if parsed is not None:
                 return parsed
-            raise ComputeServiceError(
-                f"Compute call failed {exc.code} on {path}: {detail or exc.reason}"
-            ) from exc
+            # #region agent log
+            _agent_log(
+                "H1",
+                "compute_service.py:_compute_post",
+                "compute HTTP error",
+                {
+                    "status": exc.code,
+                    "path": path,
+                    "detailPreview": detail[:500] if detail else exc.reason,
+                    "activeChildren": self._fetch_active_children(),
+                    "geometryExeExists": self._expected_geometry_exe_exists(),
+                },
+            )
+            # #endregion
+            hint = self._local_compute_setup_hint()
+            msg = f"Compute call failed {exc.code} on {path}: {detail or exc.reason}"
+            if hint:
+                msg = f"{msg}. {hint}"
+            raise ComputeServiceError(msg) from exc
         except error.URLError as exc:
             raise ComputeServiceError(f"Compute call failed on {path}: {exc.reason}") from exc
 
@@ -147,6 +311,37 @@ class ComputeService:
         if self.compute_api_key:
             headers["RhinoComputeKey"] = self.compute_api_key
         return headers
+
+    def _fetch_active_children(self) -> str | None:
+        try:
+            req = request.Request(
+                f"{self.compute_base_url}/activechildren",
+                headers=self._compute_headers(),
+                method="GET",
+            )
+            with request.urlopen(req, timeout=5) as response:
+                return response.read().decode("utf-8", errors="ignore")
+        except (error.URLError, OSError):
+            return None
+
+    @staticmethod
+    def _expected_geometry_exe_exists() -> bool:
+        geometry_exe = Path(
+            r"C:\Users\maria\Documents\dataB\compute\compute.geometry\compute.geometry.exe"
+        )
+        return geometry_exe.is_file()
+
+    def _local_compute_setup_hint(self) -> str:
+        if "127.0.0.1" not in self.compute_base_url and "localhost" not in self.compute_base_url:
+            return ""
+        children = self._fetch_active_children()
+        if children == "0" or not self._expected_geometry_exe_exists():
+            return (
+                "Local Rhino Compute has no geometry workers. Deploy compute.geometry.exe to "
+                "C:\\Users\\maria\\Documents\\dataB\\compute\\compute.geometry\\ and restart "
+                "rhino.compute.exe with --spawn-on-startup."
+            )
+        return ""
 
     @staticmethod
     def _bytes_to_base64(payload: bytes) -> str:

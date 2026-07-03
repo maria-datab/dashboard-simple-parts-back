@@ -11,13 +11,13 @@ from flask import Flask, jsonify, request, send_file, send_from_directory
 import config
 
 # #region agent log
-_DEBUG_LOG = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "debug-50c021.log"))
+_DEBUG_LOG = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "debug-8bfa73.log"))
 
 
 def _agent_log(hypothesis_id, location, message, data=None, run_id="pre-fix"):
     try:
         payload = {
-            "sessionId": "50c021",
+            "sessionId": "8bfa73",
             "runId": run_id,
             "hypothesisId": hypothesis_id,
             "location": location,
@@ -93,6 +93,36 @@ def scan_analyze():
         upload.save(path)
         return jsonify(inspect_scan(path))
     except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        if os.path.isfile(path):
+            os.remove(path)
+
+
+@app.post("/api/compute/summon-debug")
+def compute_summon_debug():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+
+    fd, path = tempfile.mkstemp(suffix=".dxf")
+    os.close(fd)
+    try:
+        upload.save(path)
+        if not is_3d_dxf(path):
+            return jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400
+        debug = create_service().debug_summon2d(
+            path, filename=os.path.basename(upload.filename or "input.dxf")
+        )
+        # #region agent log
+        _agent_log("H1", "app.py:compute_summon_debug", "summon debug", {
+            "routing": debug.get("routing"),
+            "outputParams": [o.get("paramName") for o in debug.get("outputs", [])],
+            "warningCount": len(debug.get("warnings") or []),
+        })
+        # #endregion
+        return jsonify(debug)
+    except ComputeServiceError as exc:
         return jsonify({"error": str(exc)}), 500
     finally:
         if os.path.isfile(path):
