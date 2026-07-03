@@ -1,13 +1,12 @@
 # Rhino.Compute client for simple-parts-summon2d (3D flatten on export only).
 
-import base64
 import json
 from pathlib import Path
 from typing import Any
 from urllib import error, request
 
 import config
-from dxf_serializer import encode_file_to_base64
+from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs
 
 GH_SCALAR_PATH = "{0}"
 
@@ -29,13 +28,13 @@ class ComputeService:
         self.definition_path = definition_path
         self.request_timeout_seconds = request_timeout_seconds
 
-    def solve_summon2d(self, file_path: str) -> str:
-        """Send base64 CAD file to GH; return base64 flat file from Tx."""
+    def solve_summon2d(self, file_path: str, filename: str | None = None) -> dict[str, str]:
+        """Send base64 CAD file to GH; return per-layer base64 flat DXFs."""
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
 
         serialized = encode_file_to_base64(file_path)
-        filename = Path(file_path).name
+        filename = filename or Path(file_path).name
         values = [
             {
                 "ParamName": config.SUMMON_FILE_PARAM,
@@ -59,14 +58,27 @@ class ComputeService:
             },
         )
         response_data = self._finalize_solve_response(payload)
-        return self._extract_output_text(response_data, config.SUMMON_OUTPUT_PARAM)
+        return self._extract_layer_outputs(response_data)
 
-    def summon_flat_dxf(self, input_path: str, output_path: str) -> str:
-        tx_b64 = self.solve_summon2d(input_path)
-        Path(output_path).write_bytes(base64.b64decode(tx_b64))
+    def summon_flat_dxf(
+        self, input_path: str, output_path: str, filename: str | None = None
+    ) -> str:
+        layer_b64 = self.solve_summon2d(input_path, filename=filename)
+        merge_summoned_layer_dxfs(layer_b64, output_path)
         return output_path
 
-    def _extract_output_text(self, payload: dict[str, Any], param_name: str) -> str:
+    def _extract_layer_outputs(self, payload: dict[str, Any]) -> dict[str, str]:
+        layer_b64: dict[str, str] = {}
+        for param_name in config.SUMMON_LAYER_OUTPUTS:
+            text = self._try_extract_output_text(payload, param_name)
+            if text:
+                layer_b64[param_name] = text
+        if not layer_b64:
+            names = ", ".join(config.SUMMON_LAYER_OUTPUTS)
+            raise ComputeServiceError(f"Compute returned no data for any layer output ({names})")
+        return layer_b64
+
+    def _try_extract_output_text(self, payload: dict[str, Any], param_name: str) -> str | None:
         for output in payload.get("values") or payload.get("Values") or []:
             if output.get("ParamName") != param_name:
                 continue
@@ -76,7 +88,7 @@ class ComputeService:
                     data = leaf.get("data")
                     if data is not None and str(data).strip():
                         return str(data)
-        raise ComputeServiceError(f"Compute returned no data for output {param_name!r}")
+        return None
 
     def _compute_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
@@ -138,6 +150,8 @@ class ComputeService:
 
     @staticmethod
     def _bytes_to_base64(payload: bytes) -> str:
+        import base64
+
         return base64.b64encode(payload).decode("ascii")
 
 

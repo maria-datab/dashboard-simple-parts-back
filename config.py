@@ -9,6 +9,10 @@ _BACK_DIR = Path(__file__).resolve().parent
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
+PORT = int(os.getenv("PORT", "5001"))
+FLASK_HOST = os.getenv("FLASK_HOST", "127.0.0.1")
+FLASK_DEBUG = os.getenv("FLASK_DEBUG", "1").lower() in ("1", "true", "yes")
+
 SCAN_TARGET_LONG_EDGE = int(os.getenv("SCAN_TARGET_LONG_EDGE", "1568"))
 SCAN_MIN_LONG_EDGE = int(os.getenv("SCAN_MIN_LONG_EDGE", "1200"))
 SCAN_ENHANCE_CONTRAST = os.getenv("SCAN_ENHANCE_CONTRAST", "true").lower() in (
@@ -26,7 +30,7 @@ DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2
 
 SUMMON_FILE_PARAM = "serialized_file"
 SUMMON_FILENAME_PARAM = "file_name"
-SUMMON_OUTPUT_PARAM = "Tx"
+SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bohr")
 
 
 def definition_gh_path(definition_id: str | None = None) -> Path:

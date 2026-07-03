@@ -1,4 +1,5 @@
 import base64
+from io import BytesIO
 from pathlib import Path
 
 
@@ -6,6 +7,31 @@ def encode_file_to_base64(filepath: str) -> str:
     """Read a file's raw bytes and return its base64-encoded string."""
     raw_bytes = Path(filepath).read_bytes()
     return base64.b64encode(raw_bytes).decode("ascii")
+
+
+def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> None:
+    """Decode per-layer base64 DXF strings and write one multi-layer flat DXF."""
+    import ezdxf
+
+    from boundary_detection import LAYER_BOHR, LAYER_INSIDE, LAYER_OUTSIDE
+
+    layer_order = (LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BOHR)
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+
+    for layer_name in layer_order:
+        payload = layer_b64.get(layer_name, "")
+        if not str(payload).strip():
+            continue
+        if layer_name not in doc.layers:
+            doc.layers.add(layer_name)
+        src = ezdxf.read(BytesIO(base64.b64decode(payload)))
+        for entity in src.modelspace():
+            copied = entity.copy()
+            copied.dxf.layer = layer_name
+            msp.add_entity(copied)
+
+    doc.saveas(output_path)
 
 
 def normalize_summoned_layers_for_export(path: str) -> None:

@@ -10,7 +10,7 @@ A separate **`dxf_manual_inspector`** module infers part metadata from label tex
 
 ```bash
 pipenv install
-pipenv run serve          # Flask API on port 5000
+pipenv run serve          # Flask API on port 5001 (see PORT in .env)
 pipenv run export         # CLI export via main.py (standalone, no API)
 ```
 

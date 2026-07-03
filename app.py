@@ -2,11 +2,36 @@ import io
 import json
 import os
 import tempfile
+import time
 import zipfile
 from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
+import config
+
+# #region agent log
+_DEBUG_LOG = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "debug-50c021.log"))
+
+
+def _agent_log(hypothesis_id, location, message, data=None, run_id="pre-fix"):
+    try:
+        payload = {
+            "sessionId": "50c021",
+            "runId": run_id,
+            "hypothesisId": hypothesis_id,
+            "location": location,
+            "message": message,
+            "data": data or {},
+            "timestamp": int(time.time() * 1000),
+        }
+        with open(_DEBUG_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(payload) + "\n")
+    except OSError:
+        pass
+
+
+# #endregion
 from compute_service import ComputeServiceError, create_service
 from dxf_manual_inspector import inspect as inspect_dxf
 from dxf_serializer import is_3d_dxf, normalize_summoned_layers_for_export
@@ -81,39 +106,108 @@ def process():
     output_dir = os.path.join(job_dir, "output")
     os.makedirs(output_dir)
 
-    request.files["file"].save(os.path.join(job_dir, "input.dxf"))
+    try:
+        upload = request.files["file"]
+    except KeyError:
+        # #region agent log
+        _agent_log("H5", "app.py:process", "missing file field", {})
+        # #endregion
+        return jsonify({"error": "Missing file"}), 400
 
-    overrides = json.loads(request.form.get("metadataOverrides") or "{}")
+    original_filename = os.path.basename(upload.filename or "input.dxf")
+    upload.save(os.path.join(job_dir, "input.dxf"))
+
+    try:
+        overrides = json.loads(request.form.get("metadataOverrides") or "{}")
+    except json.JSONDecodeError as exc:
+        # #region agent log
+        _agent_log("H4", "app.py:process", "metadataOverrides JSON parse failed", {"error": str(exc)})
+        # #endregion
+        raise
+
     material_text = request.form.get("materialText")
     only_complete = request.form.get("onlyComplete", "").lower() in ("true", "1", "yes")
     default_material = None
 
     if material_text and not only_complete:
-        known = list({v["mat"] for v in overrides.values() if v.get("mat")})
-        default_material = parse_material(material_text, known)
-        for handle, ov in overrides.items():
-            if not ov.get("mat"):
-                ov["mat"] = default_material
+        try:
+            known = list({v["mat"] for v in overrides.values() if v.get("mat")})
+            default_material = parse_material(material_text, known)
+            for handle, ov in overrides.items():
+                if not ov.get("mat"):
+                    ov["mat"] = default_material
+        except Exception as exc:
+            # #region agent log
+            _agent_log("H3", "app.py:process", "parse_material failed", {"error": str(exc), "type": type(exc).__name__})
+            # #endregion
+            raise
 
     input_path = os.path.join(job_dir, "input.dxf")
+    gh_path = config.definition_gh_path()
+    is_3d = False
+    try:
+        is_3d = is_3d_dxf(input_path)
+    except Exception as exc:
+        # #region agent log
+        _agent_log("H5", "app.py:process", "is_3d_dxf failed", {"error": str(exc), "type": type(exc).__name__})
+        # #endregion
+        raise
 
-    if is_3d_dxf(input_path):
+    # #region agent log
+    _agent_log(
+        "H1",
+        "app.py:process",
+        "process request received",
+        {
+            "jobId": job_id,
+            "filename": original_filename,
+            "is3d": is_3d,
+            "onlyComplete": only_complete,
+            "hasMaterialText": bool(material_text),
+            "definitionId": config.DEFAULT_DEFINITION_ID,
+            "definitionExists": gh_path.is_file(),
+            "computeBaseUrl": config.COMPUTE_BASE_URL,
+        },
+    )
+    # #endregion
+
+    if is_3d:
         summoned_path = os.path.join(job_dir, "summoned_flat.dxf")
         try:
-            create_service().summon_flat_dxf(input_path, summoned_path)
+            # #region agent log
+            _agent_log("H1", "app.py:process", "starting 3d summon", {"definitionPath": str(gh_path)})
+            # #endregion
+            create_service().summon_flat_dxf(
+                input_path, summoned_path, filename=original_filename
+            )
             normalize_summoned_layers_for_export(summoned_path)
             input_path = summoned_path
+            # #region agent log
+            _agent_log("H1", "app.py:process", "3d summon succeeded", {"summonedPath": summoned_path})
+            # #endregion
         except ComputeServiceError as exc:
+            # #region agent log
+            _agent_log("H1", "app.py:process", "ComputeServiceError", {"error": str(exc)})
+            # #endregion
             return jsonify({"error": str(exc)}), 500
 
-    run(
-        input_path,
-        output_dir,
-        DEFAULT_TOLERANCE,
-        metadata_overrides=overrides,
-        default_material=default_material,
-        only_complete=only_complete,
-    )
+    try:
+        run_rc = run(
+            input_path,
+            output_dir,
+            DEFAULT_TOLERANCE,
+            metadata_overrides=overrides,
+            default_material=default_material,
+            only_complete=only_complete,
+        )
+        # #region agent log
+        _agent_log("H2", "app.py:process", "run completed", {"returnCode": run_rc, "inputPath": input_path})
+        # #endregion
+    except Exception as exc:
+        # #region agent log
+        _agent_log("H2", "app.py:process", "run raised", {"error": str(exc), "type": type(exc).__name__})
+        # #endregion
+        raise
 
     export_root = os.path.join(output_dir, "Export")
     dxf_files = []
@@ -126,6 +220,15 @@ def process():
                     dxf_files.append(rel)
                 elif name.lower().endswith(".csv"):
                     csv_files.append(rel)
+
+    # #region agent log
+    _agent_log(
+        "H2",
+        "app.py:process",
+        "process succeeded",
+        {"jobId": job_id, "dxfCount": len(dxf_files), "csvCount": len(csv_files)},
+    )
+    # #endregion
 
     return jsonify({
         "jobId": job_id,
@@ -161,4 +264,4 @@ def download_job(job_id):
 
 
 if __name__ == "__main__":
-    app.run(port=5000)
+    app.run(host=config.FLASK_HOST, port=config.PORT, debug=config.FLASK_DEBUG)
