@@ -2,7 +2,6 @@ import io
 import json
 import os
 import tempfile
-import time
 import zipfile
 from pathlib import Path
 from uuid import uuid4
@@ -10,47 +9,6 @@ from uuid import uuid4
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
 import config
-
-# #region agent log
-_DEBUG_LOG = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "debug-8bfa73.log"))
-
-
-def _agent_log(hypothesis_id, location, message, data=None, run_id="pre-fix"):
-    try:
-        payload = {
-            "sessionId": "8bfa73",
-            "runId": run_id,
-            "hypothesisId": hypothesis_id,
-            "location": location,
-            "message": message,
-            "data": data or {},
-            "timestamp": int(time.time() * 1000),
-        }
-        with open(_DEBUG_LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps(payload) + "\n")
-    except OSError:
-        pass
-
-
-def _debug_log_680589(hypothesis_id, location, message, data=None, run_id="pre-fix"):
-    try:
-        payload = {
-            "sessionId": "680589",
-            "runId": run_id,
-            "hypothesisId": hypothesis_id,
-            "location": location,
-            "message": message,
-            "data": data or {},
-            "timestamp": int(time.time() * 1000),
-        }
-        log_path = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "debug-680589.log"))
-        with open(log_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(payload) + "\n")
-    except OSError:
-        pass
-
-
-# #endregion
 from compute_service import ComputeServiceError, create_service
 from dxf_manual_inspector import inspect as inspect_dxf
 from dxf_serializer import is_3d_dxf, normalize_summoned_layers_for_export
@@ -133,13 +91,6 @@ def compute_summon_debug():
         debug = create_service().debug_summon2d(
             path, filename=os.path.basename(upload.filename or "input.dxf")
         )
-        # #region agent log
-        _agent_log("H1", "app.py:compute_summon_debug", "summon debug", {
-            "routing": debug.get("routing"),
-            "outputParams": [o.get("paramName") for o in debug.get("outputs", [])],
-            "warningCount": len(debug.get("warnings") or []),
-        })
-        # #endregion
         return jsonify(debug)
     except ComputeServiceError as exc:
         return jsonify({"error": str(exc)}), 500
@@ -161,11 +112,6 @@ def compute_summon_preview():
         upload.save(path)
         if not is_3d_dxf(path):
             return jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400
-        # #region agent log
-        _debug_log_680589("H1", "app.py:compute_summon_preview", "summon-preview start", {
-            "filename": os.path.basename(upload.filename or "input.dxf"),
-        })
-        # #endregion
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         create_service().summon_flat_dxf(
@@ -173,12 +119,6 @@ def compute_summon_preview():
         )
         inspect_data = inspect_dxf(summoned_path)
         dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
-        # #region agent log
-        _debug_log_680589("H1", "app.py:compute_summon_preview", "summon-preview ok", {
-            "dxfTextLen": len(dxf_text),
-            "boundaryCount": len(inspect_data.get("boundaries") or []),
-        })
-        # #endregion
         return jsonify({
             "dxfText": dxf_text,
             "boundaries": inspect_data["boundaries"],
@@ -205,9 +145,6 @@ def process():
     try:
         upload = request.files["file"]
     except KeyError:
-        # #region agent log
-        _agent_log("H5", "app.py:process", "missing file field", {})
-        # #endregion
         return jsonify({"error": "Missing file"}), 400
 
     original_filename = os.path.basename(upload.filename or "input.dxf")
@@ -215,10 +152,7 @@ def process():
 
     try:
         overrides = json.loads(request.form.get("metadataOverrides") or "{}")
-    except json.JSONDecodeError as exc:
-        # #region agent log
-        _agent_log("H4", "app.py:process", "metadataOverrides JSON parse failed", {"error": str(exc)})
-        # #endregion
+    except json.JSONDecodeError:
         raise
 
     material_text = request.form.get("materialText")
@@ -232,67 +166,25 @@ def process():
             for handle, ov in overrides.items():
                 if not ov.get("mat"):
                     ov["mat"] = default_material
-        except Exception as exc:
-            # #region agent log
-            _agent_log("H3", "app.py:process", "parse_material failed", {"error": str(exc), "type": type(exc).__name__})
-            # #endregion
+        except Exception:
             raise
 
     input_path = os.path.join(job_dir, "input.dxf")
-    gh_path = config.definition_gh_path()
-    is_3d = False
-    try:
-        is_3d = is_3d_dxf(input_path)
-    except Exception as exc:
-        # #region agent log
-        _agent_log("H5", "app.py:process", "is_3d_dxf failed", {"error": str(exc), "type": type(exc).__name__})
-        # #endregion
-        raise
-
-    # #region agent log
-    _agent_log(
-        "H1",
-        "app.py:process",
-        "process request received",
-        {
-            "jobId": job_id,
-            "filename": original_filename,
-            "is3d": is_3d,
-            "onlyComplete": only_complete,
-            "hasMaterialText": bool(material_text),
-            "definitionId": config.DEFAULT_DEFINITION_ID,
-            "definitionExists": gh_path.is_file(),
-            "computeBaseUrl": config.COMPUTE_BASE_URL,
-        },
-    )
-    # #endregion
+    is_3d = is_3d_dxf(input_path)
 
     if is_3d:
         summoned_path = os.path.join(job_dir, "summoned_flat.dxf")
         try:
-            # #region agent log
-            _agent_log("H1", "app.py:process", "starting 3d summon", {"definitionPath": str(gh_path)})
-            _debug_log_680589("H1", "app.py:process", "process 3d summon start", {
-                "jobId": job_id,
-                "filename": original_filename,
-            })
-            # #endregion
             create_service().summon_flat_dxf(
                 input_path, summoned_path, filename=original_filename
             )
             normalize_summoned_layers_for_export(summoned_path)
             input_path = summoned_path
-            # #region agent log
-            _agent_log("H1", "app.py:process", "3d summon succeeded", {"summonedPath": summoned_path})
-            # #endregion
         except ComputeServiceError as exc:
-            # #region agent log
-            _agent_log("H1", "app.py:process", "ComputeServiceError", {"error": str(exc)})
-            # #endregion
             return jsonify({"error": str(exc)}), 500
 
     try:
-        run_rc = run(
+        run(
             input_path,
             output_dir,
             DEFAULT_TOLERANCE,
@@ -300,13 +192,7 @@ def process():
             default_material=default_material,
             only_complete=only_complete,
         )
-        # #region agent log
-        _agent_log("H2", "app.py:process", "run completed", {"returnCode": run_rc, "inputPath": input_path})
-        # #endregion
-    except Exception as exc:
-        # #region agent log
-        _agent_log("H2", "app.py:process", "run raised", {"error": str(exc), "type": type(exc).__name__})
-        # #endregion
+    except Exception:
         raise
 
     export_root = os.path.join(output_dir, "Export")
@@ -320,15 +206,6 @@ def process():
                     dxf_files.append(rel)
                 elif name.lower().endswith(".csv"):
                     csv_files.append(rel)
-
-    # #region agent log
-    _agent_log(
-        "H2",
-        "app.py:process",
-        "process succeeded",
-        {"jobId": job_id, "dxfCount": len(dxf_files), "csvCount": len(csv_files)},
-    )
-    # #endregion
 
     return jsonify({
         "jobId": job_id,

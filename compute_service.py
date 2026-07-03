@@ -1,9 +1,7 @@
 # Rhino.Compute client for simple-parts-summon2d (3D flatten on export only).
 
 import json
-import os
 import threading
-import time
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
@@ -12,58 +10,7 @@ from urllib import error, request
 import config
 from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs
 
-# #region agent log
-_DEBUG_LOG = os.path.normpath(
-    os.path.join(os.path.dirname(__file__), "..", "debug-8bfa73.log")
-)
-_DEBUG_LOG_680589 = os.path.normpath(
-    os.path.join(os.path.dirname(__file__), "..", "debug-680589.log")
-)
-_GRASSHOPPER_ACTIVE = 0
-_GRASSHOPPER_ACTIVE_LOCK = threading.Lock()
 _GRASSHOPPER_CALL_LOCK = threading.Lock()
-
-
-def _debug_log_680589(
-    hypothesis_id: str, location: str, message: str, data: dict | None = None, run_id: str = "pre-fix"
-) -> None:
-    try:
-        payload = {
-            "sessionId": "680589",
-            "runId": run_id,
-            "hypothesisId": hypothesis_id,
-            "location": location,
-            "message": message,
-            "data": data or {},
-            "timestamp": int(time.time() * 1000),
-        }
-        with open(_DEBUG_LOG_680589, "a", encoding="utf-8") as f:
-            f.write(json.dumps(payload) + "\n")
-    except OSError:
-        pass
-
-
-# #endregion
-
-
-def _agent_log(hypothesis_id: str, location: str, message: str, data: dict | None = None, run_id: str = "pre-fix") -> None:
-    try:
-        payload = {
-            "sessionId": "8bfa73",
-            "runId": run_id,
-            "hypothesisId": hypothesis_id,
-            "location": location,
-            "message": message,
-            "data": data or {},
-            "timestamp": int(time.time() * 1000),
-        }
-        with open(_DEBUG_LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps(payload) + "\n")
-    except OSError:
-        pass
-
-
-# #endregion
 
 GH_SCALAR_PATH = "{0}"
 
@@ -147,26 +94,7 @@ class ComputeService:
                 "values": values,
             },
         )
-        response_data = self._finalize_solve_response(payload)
-        # #region agent log
-        values_out = response_data.get("values") or response_data.get("Values") or []
-        errors = response_data.get("errors") or response_data.get("Errors") or []
-        warnings = response_data.get("warnings") or response_data.get("Warnings") or []
-        _agent_log(
-            "H1",
-            "compute_service.py:solve_summon2d",
-            "compute response summary",
-            {
-                "computeBaseUrl": self.compute_base_url,
-                "outputParamNames": [v.get("ParamName") for v in values_out],
-                "errorCount": len(errors),
-                "warningCount": len(warnings),
-                "errorSample": [str(m)[:200] for m in errors[:2]],
-                "warningSample": [str(m)[:200] for m in warnings[:2]],
-            },
-        )
-        # #endregion
-        return response_data
+        return self._finalize_solve_response(payload)
 
     def summon_flat_dxf(
         self, input_path: str, output_path: str, filename: str | None = None
@@ -187,14 +115,6 @@ class ComputeService:
             msg = f"Compute returned no data for any layer output ({names})"
             if detail:
                 msg = f"{msg}. {detail}"
-            # #region agent log
-            _agent_log(
-                "H2",
-                "compute_service.py:_extract_layer_outputs",
-                "empty layer outputs",
-                {"detail": detail, "layerNames": list(config.SUMMON_LAYER_OUTPUTS)},
-            )
-            # #endregion
             raise ComputeServiceError(msg)
         return layer_b64
 
@@ -271,24 +191,6 @@ class ComputeService:
     def _compute_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
         endpoint = f"{self.compute_base_url}{path if path.startswith('/') else f'/{path}'}"
-        # #region agent log
-        global _GRASSHOPPER_ACTIVE
-        with _GRASSHOPPER_ACTIVE_LOCK:
-            _GRASSHOPPER_ACTIVE += 1
-            active_concurrent = _GRASSHOPPER_ACTIVE
-        _debug_log_680589(
-            "H1",
-            "compute_service.py:_compute_post",
-            "grasshopper request start",
-            {
-                "path": path,
-                "activeConcurrent": active_concurrent,
-                "payloadBytes": len(body),
-                "algoBytes": len(payload.get("algo") or ""),
-            },
-            run_id="post-fix",
-        )
-        # #endregion
         req = request.Request(
             endpoint,
             data=body,
@@ -299,74 +201,19 @@ class ComputeService:
         try:
             with call_lock:
                 with request.urlopen(req, timeout=self.request_timeout_seconds) as response:
-                    result = json.loads(response.read().decode("utf-8"))
-                    # #region agent log
-                    values = result.get("values") or result.get("Values") or []
-                    _debug_log_680589(
-                        "H1",
-                        "compute_service.py:_compute_post",
-                        "grasshopper request ok",
-                        {
-                            "path": path,
-                            "valueCount": len(values),
-                            "outputParams": [v.get("ParamName") for v in values],
-                        },
-                        run_id="post-fix",
-                    )
-                    # #endregion
-                    return result
+                    return json.loads(response.read().decode("utf-8"))
         except error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
             parsed = self._parse_grasshopper_response(detail)
             if parsed is not None:
                 return parsed
-            # #region agent log
-            _agent_log(
-                "H1",
-                "compute_service.py:_compute_post",
-                "compute HTTP error",
-                {
-                    "status": exc.code,
-                    "path": path,
-                    "detailPreview": detail[:500] if detail else exc.reason,
-                    "activeChildren": self._fetch_active_children(),
-                    "geometryExeExists": self._expected_geometry_exe_exists(),
-                },
-            )
-            # #endregion
             hint = self._local_compute_setup_hint()
             msg = f"Compute call failed {exc.code} on {path}: {detail or exc.reason}"
             if hint:
                 msg = f"{msg}. {hint}"
-            # #region agent log
-            _debug_log_680589(
-                "H1",
-                "compute_service.py:_compute_post",
-                "grasshopper request failed",
-                {
-                    "path": path,
-                    "status": exc.code,
-                    "detailPreview": detail[:300] if detail else exc.reason,
-                    "parsedHasValues": parsed is not None,
-                },
-            )
-            # #endregion
             raise ComputeServiceError(msg) from exc
         except error.URLError as exc:
-            # #region agent log
-            _debug_log_680589(
-                "H3",
-                "compute_service.py:_compute_post",
-                "grasshopper connection failed",
-                {"path": path, "reason": str(exc.reason)},
-            )
-            # #endregion
             raise ComputeServiceError(f"Compute call failed on {path}: {exc.reason}") from exc
-        finally:
-            # #region agent log
-            with _GRASSHOPPER_ACTIVE_LOCK:
-                _GRASSHOPPER_ACTIVE = max(0, _GRASSHOPPER_ACTIVE - 1)
-            # #endregion
 
     @staticmethod
     def _parse_grasshopper_response(raw_body: str) -> dict[str, Any] | None:
