@@ -3,11 +3,15 @@ import json
 import os
 import tempfile
 import zipfile
+from pathlib import Path
 from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
+import config
+from compute_service import ComputeServiceError, create_service
 from dxf_manual_inspector import inspect as inspect_dxf
+from dxf_serializer import is_3d_dxf, merge_summoned_layer_dxfs, normalize_summoned_layers_for_export
 from llm import parse_chat_intent, parse_material
 from main import DEFAULT_TOLERANCE, run
 from scan_inspector import inspect as inspect_scan
@@ -72,6 +76,74 @@ def scan_analyze():
             os.remove(path)
 
 
+@app.post("/api/compute/summon-debug")
+def compute_summon_debug():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+
+    fd, path = tempfile.mkstemp(suffix=".dxf")
+    os.close(fd)
+    try:
+        upload.save(path)
+        if not is_3d_dxf(path):
+            return jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400
+        debug = create_service().debug_summon2d(
+            path, filename=os.path.basename(upload.filename or "input.dxf")
+        )
+        return jsonify(debug)
+    except ComputeServiceError as exc:
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        if os.path.isfile(path):
+            os.remove(path)
+
+
+@app.post("/api/compute/summon-preview")
+def compute_summon_preview():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+
+    fd, path = tempfile.mkstemp(suffix=".dxf")
+    os.close(fd)
+    summoned_path = None
+    try:
+        upload.save(path)
+        if not is_3d_dxf(path):
+            return jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400
+        summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
+        os.close(summoned_fd)
+        filename = os.path.basename(upload.filename or "input.dxf")
+        service = create_service()
+        layer_b64 = service.solve_summon2d(path, filename=filename)
+        merge_summoned_layer_dxfs(layer_b64, summoned_path)
+        inspect_data = inspect_dxf(summoned_path)
+        dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
+        routing = {
+            name: {
+                "hasData": bool(str(layer_b64.get(name, "")).strip()),
+                "dataLength": len(layer_b64.get(name, "")),
+            }
+            for name in config.SUMMON_LAYER_OUTPUTS
+        }
+        return jsonify({
+            "dxfText": dxf_text,
+            "boundaries": inspect_data["boundaries"],
+            "blockInserts": inspect_data["blockInserts"],
+            "schemeOutliers": inspect_data["schemeOutliers"],
+            "metadataOverrides": inspect_data["metadataOverrides"],
+            "routing": routing,
+        })
+    except ComputeServiceError as exc:
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        if os.path.isfile(path):
+            os.remove(path)
+        if summoned_path and os.path.isfile(summoned_path):
+            os.remove(summoned_path)
+
+
 @app.post("/api/process")
 def process():
     job_id = str(uuid4())
@@ -79,28 +151,58 @@ def process():
     output_dir = os.path.join(job_dir, "output")
     os.makedirs(output_dir)
 
-    request.files["file"].save(os.path.join(job_dir, "input.dxf"))
+    try:
+        upload = request.files["file"]
+    except KeyError:
+        return jsonify({"error": "Missing file"}), 400
 
-    overrides = json.loads(request.form.get("metadataOverrides") or "{}")
+    original_filename = os.path.basename(upload.filename or "input.dxf")
+    upload.save(os.path.join(job_dir, "input.dxf"))
+
+    try:
+        overrides = json.loads(request.form.get("metadataOverrides") or "{}")
+    except json.JSONDecodeError:
+        raise
+
     material_text = request.form.get("materialText")
     only_complete = request.form.get("onlyComplete", "").lower() in ("true", "1", "yes")
     default_material = None
 
     if material_text and not only_complete:
-        known = list({v["mat"] for v in overrides.values() if v.get("mat")})
-        default_material = parse_material(material_text, known)
-        for handle, ov in overrides.items():
-            if not ov.get("mat"):
-                ov["mat"] = default_material
+        try:
+            known = list({v["mat"] for v in overrides.values() if v.get("mat")})
+            default_material = parse_material(material_text, known)
+            for handle, ov in overrides.items():
+                if not ov.get("mat"):
+                    ov["mat"] = default_material
+        except Exception:
+            raise
 
-    run(
-        os.path.join(job_dir, "input.dxf"),
-        output_dir,
-        DEFAULT_TOLERANCE,
-        metadata_overrides=overrides,
-        default_material=default_material,
-        only_complete=only_complete,
-    )
+    input_path = os.path.join(job_dir, "input.dxf")
+    is_3d = is_3d_dxf(input_path)
+
+    if is_3d:
+        summoned_path = os.path.join(job_dir, "summoned_flat.dxf")
+        try:
+            create_service().summon_flat_dxf(
+                input_path, summoned_path, filename=original_filename
+            )
+            normalize_summoned_layers_for_export(summoned_path)
+            input_path = summoned_path
+        except ComputeServiceError as exc:
+            return jsonify({"error": str(exc)}), 500
+
+    try:
+        run(
+            input_path,
+            output_dir,
+            DEFAULT_TOLERANCE,
+            metadata_overrides=overrides,
+            default_material=default_material,
+            only_complete=only_complete,
+        )
+    except Exception:
+        raise
 
     export_root = os.path.join(output_dir, "Export")
     dxf_files = []
@@ -148,4 +250,4 @@ def download_job(job_id):
 
 
 if __name__ == "__main__":
-    app.run(port=5000)
+    app.run(host=config.FLASK_HOST, port=config.PORT, debug=config.FLASK_DEBUG)
