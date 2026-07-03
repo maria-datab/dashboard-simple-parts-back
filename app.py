@@ -32,6 +32,24 @@ def _agent_log(hypothesis_id, location, message, data=None, run_id="pre-fix"):
         pass
 
 
+def _debug_log_680589(hypothesis_id, location, message, data=None, run_id="pre-fix"):
+    try:
+        payload = {
+            "sessionId": "680589",
+            "runId": run_id,
+            "hypothesisId": hypothesis_id,
+            "location": location,
+            "message": message,
+            "data": data or {},
+            "timestamp": int(time.time() * 1000),
+        }
+        log_path = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "debug-680589.log"))
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(payload) + "\n")
+    except OSError:
+        pass
+
+
 # #endregion
 from compute_service import ComputeServiceError, create_service
 from dxf_manual_inspector import inspect as inspect_dxf
@@ -143,6 +161,11 @@ def compute_summon_preview():
         upload.save(path)
         if not is_3d_dxf(path):
             return jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400
+        # #region agent log
+        _debug_log_680589("H1", "app.py:compute_summon_preview", "summon-preview start", {
+            "filename": os.path.basename(upload.filename or "input.dxf"),
+        })
+        # #endregion
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         create_service().summon_flat_dxf(
@@ -150,6 +173,12 @@ def compute_summon_preview():
         )
         inspect_data = inspect_dxf(summoned_path)
         dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
+        # #region agent log
+        _debug_log_680589("H1", "app.py:compute_summon_preview", "summon-preview ok", {
+            "dxfTextLen": len(dxf_text),
+            "boundaryCount": len(inspect_data.get("boundaries") or []),
+        })
+        # #endregion
         return jsonify({
             "dxfText": dxf_text,
             "boundaries": inspect_data["boundaries"],
@@ -243,6 +272,10 @@ def process():
         try:
             # #region agent log
             _agent_log("H1", "app.py:process", "starting 3d summon", {"definitionPath": str(gh_path)})
+            _debug_log_680589("H1", "app.py:process", "process 3d summon start", {
+                "jobId": job_id,
+                "filename": original_filename,
+            })
             # #endregion
             create_service().summon_flat_dxf(
                 input_path, summoned_path, filename=original_filename
