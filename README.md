@@ -72,7 +72,9 @@ dxf_writer.py           → custom AC1015 DXF writer (no Rhino)
 | `main.py` | **Core export pipeline.** Reads closed curves from a DXF with `ezdxf`, extracts Nr/Mat/Anz from XData, merges chat overrides, groups parts by material into `Export/<Material>/`, writes one DXF per unit (`{Nr}_{1}.dxf`, `{Nr}_{2}.dxf`, …) on CNC layers `OUTSIDE_MASS_T201_Z10` and `OUTSIDE_MASS_FINAL_T202_ZM02`, and emits three semicolon-delimited CSV reports per material folder. Can also run standalone via `pipenv run export` using `INPUT_DXF` / `OUTPUT_DIR` at the top of the file. |
 | `dxf_writer.py` | **Low-level DXF writer** (AC1015, ASCII). Builds HEADER, TABLES, BLOCKS, ENTITIES from primitive tuples (`LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE`, `POLYLINE3D`). Used by `main.export_two_layer_dxf()` to duplicate geometry on rough + final layers. No dependency on Rhino or ezdxf for writing. |
 | `llm.py` | **Anthropic Claude integration.** Loads prompt templates from `prompts/*.md`. `parse_material()` and `parse_chat_intent()` are used by the Simple Parts upload flow. |
-| `config.py` | Loads `.env` via `python-dotenv`; exposes `ANTHROPIC_API_KEY`. |
+| `config.py` | Loads `.env` via `python-dotenv`; exposes `ANTHROPIC_API_KEY`, Rhino.Compute settings, and GH I/O param names (`serialized_file`, `file_name`, layer outputs `Outside` / `Inside` / `Bohr`). |
+| `compute_service.py` | **Rhino.Compute client** for 3D flatten on export. Sends base64 input DXF to `simple-parts-summon2d.gh`; reads three per-layer base64 DXF outputs and merges them via `dxf_serializer.merge_summoned_layer_dxfs()`. |
+| `dxf_serializer.py` | Base64 encode/decode helpers, `merge_summoned_layer_dxfs()` (combine per-layer GH outputs), `normalize_summoned_layers_for_export()`, and `is_3d_dxf()` detection. |
 
 ### Root — configuration & dependencies
 

@@ -1,5 +1,4 @@
 import base64
-from io import BytesIO
 from pathlib import Path
 
 
@@ -11,6 +10,9 @@ def encode_file_to_base64(filepath: str) -> str:
 
 def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> None:
     """Decode per-layer base64 DXF strings and write one multi-layer flat DXF."""
+    import os
+    import tempfile
+
     import ezdxf
 
     from boundary_detection import LAYER_BOHR, LAYER_INSIDE, LAYER_OUTSIDE
@@ -25,7 +27,17 @@ def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> No
             continue
         if layer_name not in doc.layers:
             doc.layers.add(layer_name)
-        src = ezdxf.read(BytesIO(base64.b64decode(payload)))
+        fd, temp_path = tempfile.mkstemp(suffix=".dxf")
+        try:
+            os.write(fd, base64.b64decode(payload))
+            os.close(fd)
+            fd = None
+            src = ezdxf.readfile(temp_path)
+        finally:
+            if fd is not None:
+                os.close(fd)
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
         for entity in src.modelspace():
             copied = entity.copy()
             copied.dxf.layer = layer_name
