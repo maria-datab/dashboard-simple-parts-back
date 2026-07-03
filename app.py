@@ -4,6 +4,7 @@ import os
 import tempfile
 import time
 import zipfile
+from pathlib import Path
 from uuid import uuid4
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
@@ -127,6 +128,42 @@ def compute_summon_debug():
     finally:
         if os.path.isfile(path):
             os.remove(path)
+
+
+@app.post("/api/compute/summon-preview")
+def compute_summon_preview():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+
+    fd, path = tempfile.mkstemp(suffix=".dxf")
+    os.close(fd)
+    summoned_path = None
+    try:
+        upload.save(path)
+        if not is_3d_dxf(path):
+            return jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400
+        summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
+        os.close(summoned_fd)
+        create_service().summon_flat_dxf(
+            path, summoned_path, filename=os.path.basename(upload.filename or "input.dxf")
+        )
+        inspect_data = inspect_dxf(summoned_path)
+        dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
+        return jsonify({
+            "dxfText": dxf_text,
+            "boundaries": inspect_data["boundaries"],
+            "blockInserts": inspect_data["blockInserts"],
+            "schemeOutliers": inspect_data["schemeOutliers"],
+            "metadataOverrides": inspect_data["metadataOverrides"],
+        })
+    except ComputeServiceError as exc:
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        if os.path.isfile(path):
+            os.remove(path)
+        if summoned_path and os.path.isfile(summoned_path):
+            os.remove(summoned_path)
 
 
 @app.post("/api/process")
