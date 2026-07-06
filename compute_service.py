@@ -1,4 +1,4 @@
-# Rhino.Compute client for simple-parts-summon2d (3D flatten on export only).
+# Rhino.Compute client for simple-parts-summon2d (3D flatten to 2D outlines).
 
 import json
 import threading

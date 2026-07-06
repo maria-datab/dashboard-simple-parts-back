@@ -10,6 +10,7 @@ from flask import Flask, jsonify, request, send_file, send_from_directory
 
 import config
 from compute_service import ComputeServiceError, create_service
+from boundary_detection import read_embedded_geometry
 from dxf_manual_inspector import inspect as inspect_dxf
 from dxf_serializer import is_3d_dxf, merge_summoned_layer_dxfs, normalize_summoned_layers_for_export
 from llm import parse_chat_intent, parse_material
@@ -133,7 +134,8 @@ def compute_summon_preview():
         service = create_service()
         layer_b64 = service.solve_summon2d(path, filename=filename)
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
-        inspect_data = inspect_dxf(summoned_path)
+        normalize_summoned_layers_for_export(summoned_path)
+        geometry_data = read_embedded_geometry(summoned_path)
         dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
         routing = {
             name: {
@@ -144,10 +146,9 @@ def compute_summon_preview():
         }
         return jsonify({
             "dxfText": dxf_text,
-            "boundaries": inspect_data["boundaries"],
-            "blockInserts": inspect_data["blockInserts"],
-            "schemeOutliers": inspect_data["schemeOutliers"],
-            "metadataOverrides": inspect_data["metadataOverrides"],
+            "boundaries": geometry_data["boundaries"],
+            "blockInserts": geometry_data["blockInserts"],
+            "schemeOutliers": geometry_data["schemeOutliers"],
             "routing": routing,
         })
     except ComputeServiceError as exc:
