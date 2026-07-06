@@ -5,7 +5,7 @@ import io
 from block_detection import find_block_inserts
 from boundary_detection import LAYER_BOHR, boundaries_for_api, find_boundaries
 from dxf_manual_inspector import TOLERANCE, _write_boundary_overrides
-from llm import analyze_scan_page
+from scan_llm import analyze_scan_page
 from main import read_curve_metadata
 from pdf_scan import rasterize_pdf
 from scan_dxf_builder import build_scan_dxf
