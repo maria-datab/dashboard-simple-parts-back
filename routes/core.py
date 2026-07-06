@@ -3,13 +3,14 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, send_file
 
 import config
 from boundary_detection import read_embedded_geometry
 from compute_service import ComputeServiceError, create_service
-from dxf_serializer import is_3d_dxf, merge_summoned_layer_dxfs, normalize_summoned_layers_for_export
+from dxf_serializer import merge_summoned_layer_dxfs, normalize_summoned_layers_for_export
 from llm_chat import parse_chat_intent
+from routes._paths import JOBS_DIR
 
 bp = Blueprint("core", __name__)
 
@@ -27,17 +28,22 @@ def chat():
     )
 
 
-def _solve_summon_preview(upload):
-    fd, path = tempfile.mkstemp(suffix=".dxf")
+def _input_suffix(filename: str) -> str:
+    suffix = Path(filename or "input.dxf").suffix.lower()
+    return suffix if suffix in (".dxf", ".3dm") else ".dxf"
+
+
+def _solve_hops(upload):
+    filename = os.path.basename(upload.filename or "input.dxf")
+    suffix = _input_suffix(filename)
+    fd, path = tempfile.mkstemp(suffix=suffix)
     os.close(fd)
     summoned_path = None
+    job_id = str(uuid4())
     try:
         upload.save(path)
-        if not is_3d_dxf(path):
-            return None, (jsonify({"error": "File is not a 3D DXF — compute summon only applies to 3D inputs."}), 400)
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
-        filename = os.path.basename(upload.filename or "input.dxf")
         service = create_service()
         layer_b64 = service.solve_summon2d(path, filename=filename)
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
@@ -51,7 +57,15 @@ def _solve_summon_preview(upload):
             }
             for name in config.SUMMON_LAYER_OUTPUTS
         }
+
+        job_dir = os.path.join(JOBS_DIR, job_id)
+        output_dir = os.path.join(job_dir, "output")
+        os.makedirs(output_dir, exist_ok=True)
+        Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
+        Path(os.path.join(output_dir, "result.dxf")).write_text(dxf_text, encoding="utf-8")
+
         return {
+            "jobId": job_id,
             "dxfText": dxf_text,
             "boundaries": geometry_data["boundaries"],
             "blockInserts": geometry_data["blockInserts"],
@@ -72,7 +86,7 @@ def compute_summon_preview():
     upload = request.files.get("file")
     if not upload:
         return jsonify({"error": "Missing file"}), 400
-    payload, err = _solve_summon_preview(upload)
+    payload, err = _solve_hops(upload)
     if err:
         return err
     return jsonify(payload)
@@ -80,5 +94,23 @@ def compute_summon_preview():
 
 @bp.post("/api/hops/solve")
 def hops_solve():
-    """Alias for summon-preview; front may adopt this path when stripped dev lands."""
-    return compute_summon_preview()
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Missing file"}), 400
+    payload, err = _solve_hops(upload)
+    if err:
+        return err
+    return jsonify(payload)
+
+
+@bp.get("/api/jobs/<job_id>/download")
+def download_job(job_id):
+    result_path = os.path.join(JOBS_DIR, job_id, "output", "result.dxf")
+    if not os.path.isfile(result_path):
+        return jsonify({"error": "Job not found"}), 404
+    return send_file(
+        result_path,
+        mimetype="application/dxf",
+        as_attachment=True,
+        download_name="result.dxf",
+    )

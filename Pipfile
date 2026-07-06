@@ -8,13 +8,10 @@ ezdxf = ">=1.3"
 flask = "*"
 anthropic = "*"
 python-dotenv = "*"
-pymupdf = "*"
-pillow = "*"
 
 [dev-packages]
 
 [scripts]
-export = "python main.py"
 serve = "python app.py"
 serialize-dxf = "python dxf_serializer.py"
 

@@ -1,5 +1,7 @@
 # Simple Parts — Backend
 
+> Branching model and feature recovery: see [../docs/FEATURE_BRANCHES.md](../docs/FEATURE_BRANCHES.md) and [../README.md#branching-and-simplification](../README.md#branching-and-simplification).
+
 Flask API and Python DXF export pipeline. Reads client DXF files with embedded curve metadata (**Nr**, **Mat**, **Anz**), applies user corrections from the frontend chat, optionally normalizes material text via Claude, and writes per-quantity CNC DXFs plus CSV reports.
 
 A separate **`dxf_manual_inspector`** module infers part metadata from label text in client DXFs. See [dxf_inspector_README.md](dxf_inspector_README.md).

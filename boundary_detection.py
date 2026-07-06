@@ -317,9 +317,9 @@ def find_boundaries(doc, tolerance=0.01):
     Detect closed part boundaries via Rhino-style join at coincident endpoints.
     Returns boundary dicts with id, members, pts, layer outliers, and export primitives.
     """
-    from main import (
-        _entity_export_primitives,
-        _flatten_entity_xy,
+    from curve_geometry import (
+        entity_export_primitives as _entity_export_primitives,
+        flatten_entity_xy as _flatten_entity_xy,
         read_curve_metadata,
     )
 
