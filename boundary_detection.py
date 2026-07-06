@@ -513,3 +513,31 @@ def boundaries_for_api(doc, tolerance=0.01, raw=None):
             "anz": b.get("anz") or "",
         })
     return boundaries
+
+
+def load_dxf_document(path):
+    """Load a DXF, recovering minor corruption when ezdxf allows it."""
+    import ezdxf
+
+    try:
+        return ezdxf.readfile(path)
+    except Exception:
+        from ezdxf.recover import readfile
+
+        doc, _auditor = readfile(path)
+        return doc
+
+
+def read_embedded_geometry(path, tolerance=0.01):
+    """
+    Part boundaries and related geometry from curve XData only.
+    No text-label association — used for flattened 3D summon output.
+    """
+    from block_detection import find_block_inserts
+
+    doc = load_dxf_document(path)
+    return {
+        "boundaries": boundaries_for_api(doc, tolerance),
+        "blockInserts": find_block_inserts(doc),
+        "schemeOutliers": find_scheme_outliers(doc),
+    }
