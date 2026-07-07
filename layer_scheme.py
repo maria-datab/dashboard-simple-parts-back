@@ -9,4 +9,12 @@ LAYER_TEXT = "Text"
 LAYER_SHEETS = "Sheets"
 ADMITTED_LAYERS = frozenset({LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BORES})
 
+# Match frontend --color-part-* in styles.css / NESTING_LAYER_COLOR preview.
+NESTING_LAYER_RGB = {
+    LAYER_OUTSIDE: (255, 0, 0),
+    LAYER_INSIDE: (0x17, 0x64, 0x98),
+    LAYER_BORES: (0xFF, 0x8C, 0x00),
+    LAYER_TEXT: (0x18, 0x85, 0x00),
+}
+
 SKIP_LAYER_RE = re.compile(r"defpoints|bemassung", re.IGNORECASE)

@@ -74,6 +74,39 @@ def normalize_summoned_layers_for_export(path: str) -> None:
         doc.saveas(path)
 
 
+def apply_nesting_layer_colors(doc) -> None:
+    """Set nesting layer RGB colors; entities on those layers use BYLAYER color."""
+    from layer_scheme import NESTING_LAYER_RGB
+
+    for layer_name, rgb in NESTING_LAYER_RGB.items():
+        if layer_name not in doc.layers:
+            continue
+        doc.layers.get(layer_name).rgb = rgb
+
+    for entity in doc.modelspace():
+        if entity.dxf.layer in NESTING_LAYER_RGB:
+            entity.dxf.color = 256
+
+
+def apply_nesting_layer_colors_to_path(path: str) -> None:
+    import ezdxf
+
+    doc = ezdxf.readfile(path)
+    apply_nesting_layer_colors(doc)
+    doc.saveas(path)
+
+
+def strip_text_layer(doc) -> None:
+    """Remove Text layer entities and the layer table entry."""
+    from layer_scheme import LAYER_TEXT
+
+    for entity in list(doc.modelspace()):
+        if entity.dxf.layer == LAYER_TEXT:
+            doc.modelspace().delete_entity(entity)
+    if LAYER_TEXT in doc.layers:
+        doc.layers.remove(LAYER_TEXT)
+
+
 def is_3d_dxf(path: str) -> bool:
     """True when modelspace has solids or polyface meshes (3D summon path)."""
     import ezdxf
