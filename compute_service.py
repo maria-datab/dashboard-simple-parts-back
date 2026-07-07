@@ -1,4 +1,4 @@
-# Rhino.Compute client for simple-parts-summon2d (3D flatten to 2D outlines).
+# Rhino.Compute client for simple-parts-summon2d-nesting (flatten, nest, merge to 2D DXF).
 
 import json
 import threading

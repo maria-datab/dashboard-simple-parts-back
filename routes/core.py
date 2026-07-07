@@ -1,14 +1,22 @@
 import os
 import tempfile
+from io import BytesIO, StringIO
 from pathlib import Path
 from uuid import uuid4
 
 from flask import Blueprint, jsonify, request, send_file
 
 import config
+import ezdxf
 from boundary_detection import read_embedded_geometry
 from compute_service import ComputeServiceError, create_service
-from dxf_serializer import merge_summoned_layer_dxfs, normalize_summoned_layers_for_export
+from dxf_serializer import (
+    apply_nesting_layer_colors,
+    apply_nesting_layer_colors_to_path,
+    merge_summoned_layer_dxfs,
+    normalize_summoned_layers_for_export,
+    strip_text_layer,
+)
 from llm_chat import parse_chat_intent
 from routes._paths import JOBS_DIR
 
@@ -48,6 +56,7 @@ def _solve_hops(upload):
         layer_b64 = service.solve_summon2d(path, filename=filename)
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
+        apply_nesting_layer_colors_to_path(summoned_path)
         geometry_data = read_embedded_geometry(summoned_path)
         dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
         routing = {
@@ -108,9 +117,24 @@ def download_job(job_id):
     result_path = os.path.join(JOBS_DIR, job_id, "output", "result.dxf")
     if not os.path.isfile(result_path):
         return jsonify({"error": "Job not found"}), 404
+
+    include_text = request.args.get("includeText", "true").lower() != "false"
+    if include_text:
+        return send_file(
+            result_path,
+            mimetype="application/dxf",
+            as_attachment=True,
+            download_name="result.dxf",
+        )
+
+    doc = ezdxf.readfile(result_path)
+    strip_text_layer(doc)
+    apply_nesting_layer_colors(doc)
+    stream = StringIO()
+    doc.write(stream)
     return send_file(
-        result_path,
+        BytesIO(stream.getvalue().encode("utf-8")),
         mimetype="application/dxf",
         as_attachment=True,
-        download_name="result.dxf",
+        download_name="result-no-text.dxf",
     )
