@@ -15,9 +15,15 @@ def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> No
 
     import ezdxf
 
-    from boundary_detection import LAYER_BOHR, LAYER_INSIDE, LAYER_OUTSIDE
+    from layer_scheme import (
+        LAYER_BORES,
+        LAYER_INSIDE,
+        LAYER_OUTSIDE,
+        LAYER_SHEETS,
+        LAYER_TEXT,
+    )
 
-    layer_order = (LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BOHR)
+    layer_order = (LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BORES, LAYER_TEXT, LAYER_SHEETS)
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
 
@@ -49,7 +55,10 @@ def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> No
 def normalize_summoned_layers_for_export(path: str) -> None:
     """Remap GH flat-output curve layers so boundary_detection admits them."""
     import ezdxf
-    from boundary_detection import ADMITTED_LAYERS, CURVE_TYPES, SKIP_LAYER_RE
+    from boundary_detection import CURVE_TYPES
+    from layer_scheme import ADMITTED_LAYERS, LAYER_SHEETS, LAYER_TEXT, SKIP_LAYER_RE
+
+    preserved_layers = ADMITTED_LAYERS | {LAYER_TEXT, LAYER_SHEETS}
 
     doc = ezdxf.readfile(path)
     changed = False
@@ -57,7 +66,7 @@ def normalize_summoned_layers_for_export(path: str) -> None:
         if entity.dxftype() not in CURVE_TYPES:
             continue
         layer = entity.dxf.layer or "0"
-        if layer in ADMITTED_LAYERS or SKIP_LAYER_RE.search(layer):
+        if layer in preserved_layers or SKIP_LAYER_RE.search(layer):
             continue
         entity.dxf.layer = "Outside"
         changed = True

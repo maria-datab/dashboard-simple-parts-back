@@ -9,6 +9,7 @@ from pathlib import Path
 BACK = Path(__file__).resolve().parent
 BASE = "http://127.0.0.1:5001"
 INPUT_3D = BACK / "input" / "ClientInputExample-3d.dxf"
+EXPECTED_LAYER_OUTPUTS = ("Outside", "Inside", "Bores", "Text", "Sheets")
 
 
 def req(method, path, data=None, headers=None, timeout=200):
@@ -85,6 +86,10 @@ def main():
         assert data.get("jobId"), "missing jobId"
         assert data.get("dxfText"), "missing dxfText"
         assert len(data.get("boundaries") or []) > 0, "no boundaries"
+        routing = data.get("routing") or {}
+        for layer in EXPECTED_LAYER_OUTPUTS:
+            assert layer in routing, f"missing routing key {layer}"
+        assert "Bohr" not in routing, "legacy Bohr routing key should be gone"
         main._last_job_id = data["jobId"]
         main._boundary_count = len(data["boundaries"])
         print(f"      boundaries={main._boundary_count}, jobId={main._last_job_id}")

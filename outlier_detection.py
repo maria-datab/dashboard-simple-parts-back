@@ -4,7 +4,7 @@ from layer_scheme import ADMITTED_LAYERS
 
 
 def find_scheme_outliers(doc):
-    """Entities on layers other than Outside, Inside, or Bohr."""
+    """Entities on layers other than Outside, Inside, or Bores."""
     outliers = []
     seen = set()
     for entity in doc.modelspace():

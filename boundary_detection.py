@@ -2,13 +2,7 @@
 
 import math
 
-from layer_scheme import (
-    ADMITTED_LAYERS,
-    LAYER_BOHR,
-    LAYER_INSIDE,
-    LAYER_OUTSIDE,
-    SKIP_LAYER_RE,
-)
+from layer_scheme import ADMITTED_LAYERS, SKIP_LAYER_RE
 from outlier_detection import (
     classify_closing_lines,
     find_scheme_outliers,

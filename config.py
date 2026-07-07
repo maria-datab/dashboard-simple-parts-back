@@ -37,11 +37,11 @@ else:
 COMPUTE_TIMEOUT_SECONDS = float(os.getenv("COMPUTE_TIMEOUT_SECONDS", "180"))
 
 DEFINITIONS_DIR = _BACK_DIR / os.getenv("DEFINITIONS_DIR", "definitions")
-DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2d")
+DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2d-nesting")
 
 SUMMON_FILE_PARAM = "serialized_file"
 SUMMON_FILENAME_PARAM = "file_name"
-SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bohr")
+SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bores", "Text", "Sheets")
 
 
 def definition_gh_path(definition_id: str | None = None) -> Path:
