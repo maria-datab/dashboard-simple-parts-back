@@ -108,9 +108,31 @@ def download_job(job_id):
     result_path = os.path.join(JOBS_DIR, job_id, "output", "result.dxf")
     if not os.path.isfile(result_path):
         return jsonify({"error": "Job not found"}), 404
+
+    include_text = request.args.get("includeText", "true").lower() != "false"
+    if include_text:
+        return send_file(
+            result_path,
+            mimetype="application/dxf",
+            as_attachment=True,
+            download_name="result.dxf",
+        )
+
+    import ezdxf
+    from io import BytesIO
+
+    from layer_scheme import LAYER_TEXT
+
+    doc = ezdxf.readfile(result_path)
+    for entity in list(doc.modelspace()):
+        if entity.dxf.layer == LAYER_TEXT:
+            doc.modelspace().delete_entity(entity)
+    stream = BytesIO()
+    doc.write(stream)
+    stream.seek(0)
     return send_file(
-        result_path,
+        stream,
         mimetype="application/dxf",
         as_attachment=True,
-        download_name="result.dxf",
+        download_name="result-no-text.dxf",
     )
