@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 from io import BytesIO, StringIO
@@ -53,7 +54,7 @@ def _solve_hops(upload):
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         service = create_service()
-        layer_b64 = service.solve_summon2d(path, filename=filename)
+        layer_b64, meshes3d = service.solve_summon2d_with_meshes3d(path, filename=filename)
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
         apply_nesting_layer_colors_to_path(summoned_path)
@@ -66,6 +67,11 @@ def _solve_hops(upload):
             }
             for name in config.SUMMON_LAYER_OUTPUTS
         }
+        meshes3d_json = json.dumps(meshes3d, separators=(",", ":")) if meshes3d else ""
+        routing[config.SUMMON_3D_DXF_OUTPUT] = {
+            "hasData": bool(meshes3d),
+            "dataLength": len(meshes3d_json),
+        }
 
         job_dir = os.path.join(JOBS_DIR, job_id)
         output_dir = os.path.join(job_dir, "output")
@@ -76,6 +82,7 @@ def _solve_hops(upload):
         return {
             "jobId": job_id,
             "dxfText": dxf_text,
+            "meshes3d": meshes3d,
             "boundaries": geometry_data["boundaries"],
             "blockInserts": geometry_data["blockInserts"],
             "schemeOutliers": geometry_data["schemeOutliers"],

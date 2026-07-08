@@ -30,7 +30,7 @@ if RUN_LOCALLY:
     COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_LOCAL", "")
 else:
     COMPUTE_BASE_URL = os.getenv(
-        "COMPUTE_BASE_URL_PROD", "http://13.51.80.211"
+        "COMPUTE_BASE_URL_PROD", "http://13.63.222.45"
     ).rstrip("/")
     COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_PROD", "")
 
@@ -42,6 +42,7 @@ DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2
 SUMMON_FILE_PARAM = "serialized_file"
 SUMMON_FILENAME_PARAM = "file_name"
 SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bores", "Text", "Sheets")
+SUMMON_3D_DXF_OUTPUT = "3d-DXF"
 
 
 def definition_gh_path(definition_id: str | None = None) -> Path:

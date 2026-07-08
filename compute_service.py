@@ -37,34 +37,15 @@ class ComputeService:
         response_data = self._solve_summon2d_response(file_path, filename=filename)
         return self._extract_layer_outputs(response_data)
 
-    def debug_summon2d(self, file_path: str, filename: str | None = None) -> dict[str, Any]:
-        """Run summon2d and return a routing summary (param names, types, string previews)."""
-        filename = filename or Path(file_path).name
-        serialized = encode_file_to_base64(file_path)
+    def solve_summon2d_with_meshes3d(
+        self, file_path: str, filename: str | None = None
+    ) -> tuple[dict[str, str], list[dict[str, Any]] | None]:
+        """Run summon2d once; return 2D layer outputs and optional 3d-DXF mesh JSON."""
         response_data = self._solve_summon2d_response(file_path, filename=filename)
-        return {
-            "computeBaseUrl": self.compute_base_url,
-            "definition": self.definition_path.name,
-            "inputs": [
-                {
-                    "paramName": config.SUMMON_FILE_PARAM,
-                    "type": "System.String",
-                    "dataLength": len(serialized),
-                    "preview": serialized[:120],
-                },
-                {
-                    "paramName": config.SUMMON_FILENAME_PARAM,
-                    "type": "System.String",
-                    "dataLength": len(filename),
-                    "preview": filename,
-                },
-            ],
-            "outputs": self._summarize_gh_values(response_data),
-            "expectedOutputs": list(config.SUMMON_LAYER_OUTPUTS),
-            "routing": self._summarize_routing(response_data),
-            "errors": [str(message) for message in (response_data.get("errors") or response_data.get("Errors") or [])],
-            "warnings": [str(message) for message in (response_data.get("warnings") or response_data.get("Warnings") or [])],
-        }
+        return (
+            self._extract_layer_outputs(response_data),
+            self._extract_meshes_3d(response_data),
+        )
 
     def _solve_summon2d_response(self, file_path: str, filename: str | None = None) -> dict[str, Any]:
         if not self.definition_path.is_file():
@@ -118,6 +99,26 @@ class ComputeService:
             raise ComputeServiceError(msg)
         return layer_b64
 
+    def _extract_meshes_3d(self, payload: dict[str, Any]) -> list[dict[str, Any]] | None:
+        raw = self._try_extract_output_text(payload, config.SUMMON_3D_DXF_OUTPUT)
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ComputeServiceError(
+                f"{config.SUMMON_3D_DXF_OUTPUT} output is not valid JSON: {exc}"
+            ) from exc
+        if isinstance(parsed, list):
+            return parsed
+        if isinstance(parsed, dict):
+            meshes = parsed.get("meshes")
+            if isinstance(meshes, list):
+                return meshes
+        raise ComputeServiceError(
+            f"{config.SUMMON_3D_DXF_OUTPUT} JSON must be a mesh array or {{'meshes': [...]}}"
+        )
+
     @staticmethod
     def _summarize_gh_messages(payload: dict[str, Any]) -> str:
         messages: list[str] = []
@@ -132,48 +133,6 @@ class ComputeService:
 
     def _try_extract_output_text(self, payload: dict[str, Any], param_name: str) -> str | None:
         return self._try_extract_output_text_static(payload, param_name)
-
-    @staticmethod
-    def _summarize_gh_values(payload: dict[str, Any], preview_chars: int = 120) -> list[dict[str, Any]]:
-        summarized: list[dict[str, Any]] = []
-        for output in payload.get("values") or payload.get("Values") or []:
-            param_name = output.get("ParamName")
-            inner_tree = output.get("InnerTree") or {}
-            branches: list[dict[str, Any]] = []
-            for branch_path, leaves in inner_tree.items():
-                for index, leaf in enumerate(leaves):
-                    data = leaf.get("data")
-                    entry: dict[str, Any] = {
-                        "branch": branch_path,
-                        "index": index,
-                        "type": leaf.get("type"),
-                        "hasData": data is not None and str(data).strip() != "",
-                    }
-                    if entry["hasData"]:
-                        text = str(data)
-                        entry["dataLength"] = len(text)
-                        entry["preview"] = text[:preview_chars]
-                    branches.append(entry)
-            summarized.append(
-                {
-                    "paramName": param_name,
-                    "branchCount": len(branches),
-                    "branches": branches,
-                }
-            )
-        return summarized
-
-    @staticmethod
-    def _summarize_routing(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        routing: dict[str, dict[str, Any]] = {}
-        for param_name in config.SUMMON_LAYER_OUTPUTS:
-            text = ComputeService._try_extract_output_text_static(payload, param_name)
-            routing[param_name] = {
-                "hasData": bool(text),
-                "dataLength": len(text) if text else 0,
-                "preview": text[:120] if text else "",
-            }
-        return routing
 
     @staticmethod
     def _try_extract_output_text_static(payload: dict[str, Any], param_name: str) -> str | None:
