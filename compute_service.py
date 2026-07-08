@@ -40,7 +40,7 @@ class ComputeService:
     def solve_summon2d_with_meshes3d(
         self, file_path: str, filename: str | None = None
     ) -> tuple[dict[str, str], list[dict[str, Any]] | None]:
-        """Run summon2d once; return 2D layer outputs and optional 3d-DXF mesh JSON."""
+        """Run summon2d once; return 2D layer outputs and optional 3D-DXF mesh JSON."""
         response_data = self._solve_summon2d_response(file_path, filename=filename)
         return (
             self._extract_layer_outputs(response_data),
@@ -100,24 +100,74 @@ class ComputeService:
         return layer_b64
 
     def _extract_meshes_3d(self, payload: dict[str, Any]) -> list[dict[str, Any]] | None:
-        raw = self._try_extract_output_text(payload, config.SUMMON_3D_DXF_OUTPUT)
-        if not raw:
+        raw_items = self._extract_all_output_texts(payload, config.SUMMON_3D_DXF_OUTPUT)
+        if not raw_items:
             return None
+
+        if len(raw_items) == 1:
+            parsed = self._parse_mesh_json_text(raw_items[0])
+            normalized = self._normalize_parsed_meshes(parsed)
+            if normalized is not None:
+                return normalized
+
+        meshes: list[dict[str, Any]] = []
+        for raw in raw_items:
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict) and self._is_rhino3dm_mesh_json(parsed):
+                meshes.append(parsed)
+            elif isinstance(parsed, dict) and parsed.get("type") == "BufferGeometry":
+                meshes.append(parsed)
+        if meshes:
+            return meshes
+
+        raise ComputeServiceError(
+            f"{config.SUMMON_3D_DXF_OUTPUT} JSON must be a mesh array or {{'meshes': [...]}}"
+        )
+
+    def _extract_all_output_texts(self, payload: dict[str, Any], param_name: str) -> list[str]:
+        return self._extract_all_output_texts_static(payload, param_name)
+
+    @staticmethod
+    def _parse_mesh_json_text(raw: str) -> Any:
         try:
-            parsed = json.loads(raw)
+            return json.loads(raw)
         except json.JSONDecodeError as exc:
             raise ComputeServiceError(
                 f"{config.SUMMON_3D_DXF_OUTPUT} output is not valid JSON: {exc}"
             ) from exc
+
+    @staticmethod
+    def _is_rhino3dm_mesh_json(parsed: dict[str, Any]) -> bool:
+        return "archive3dm" in parsed and "data" in parsed
+
+    @staticmethod
+    def _normalize_parsed_meshes(parsed: Any) -> list[dict[str, Any]] | None:
         if isinstance(parsed, list):
             return parsed
         if isinstance(parsed, dict):
             meshes = parsed.get("meshes")
             if isinstance(meshes, list):
                 return meshes
-        raise ComputeServiceError(
-            f"{config.SUMMON_3D_DXF_OUTPUT} JSON must be a mesh array or {{'meshes': [...]}}"
-        )
+            if ComputeService._is_rhino3dm_mesh_json(parsed) or parsed.get("type") == "BufferGeometry":
+                return [parsed]
+        return None
+
+    @staticmethod
+    def _extract_all_output_texts_static(payload: dict[str, Any], param_name: str) -> list[str]:
+        texts: list[str] = []
+        for output in payload.get("values") or payload.get("Values") or []:
+            if output.get("ParamName") != param_name:
+                continue
+            inner_tree = output.get("InnerTree") or {}
+            for branch in inner_tree.values():
+                for leaf in branch:
+                    data = leaf.get("data")
+                    if data is not None and str(data).strip():
+                        texts.append(str(data))
+        return texts
 
     @staticmethod
     def _summarize_gh_messages(payload: dict[str, Any]) -> str:
@@ -136,16 +186,8 @@ class ComputeService:
 
     @staticmethod
     def _try_extract_output_text_static(payload: dict[str, Any], param_name: str) -> str | None:
-        for output in payload.get("values") or payload.get("Values") or []:
-            if output.get("ParamName") != param_name:
-                continue
-            inner_tree = output.get("InnerTree") or {}
-            for branch in inner_tree.values():
-                for leaf in branch:
-                    data = leaf.get("data")
-                    if data is not None and str(data).strip():
-                        return str(data)
-        return None
+        texts = ComputeService._extract_all_output_texts_static(payload, param_name)
+        return texts[0] if texts else None
 
     def _compute_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
