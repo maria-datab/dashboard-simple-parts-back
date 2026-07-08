@@ -46,11 +46,12 @@ class ComputeService:
     ) -> tuple[
         dict[str, str],
         list[dict[str, Any]] | None,
+        list[str] | None,
         list[dict[str, Any]] | None,
         dict[str, list[str]],
         list[dict[str, Any]] | None,
     ]:
-        """Run summon2d once; return layers, assigned meshes, input text, unassigned metadata, unassigned meshes."""
+        """Run summon2d once; return layers, assigned meshes, input text, points, unassigned metadata, unassigned meshes."""
         response_data = self._solve_summon2d_response(
             file_path, filename=filename, run_nesting=run_nesting
         )
@@ -59,8 +60,11 @@ class ComputeService:
             self._extract_meshes_3d(
                 response_data, param_name=config.SUMMON_ASSIGNED_BREPS_OUTPUT
             ),
-            self._extract_geometry_leaves(
+            self._extract_string_leaves(
                 response_data, config.SUMMON_INPUT_TEXT_OUTPUT
+            ),
+            self._extract_point_leaves(
+                response_data, config.SUMMON_INPUT_TEXT_PT_OUTPUT
             ),
             self._extract_unassigned(response_data),
             self._extract_meshes_3d(
@@ -162,11 +166,19 @@ class ComputeService:
 
     @staticmethod
     def _iter_output_leaf_data(payload: dict[str, Any], param_name: str):
+        for leaf in ComputeService._iter_output_ordered_leaves(payload, param_name):
+            yield leaf
+
+    @staticmethod
+    def _iter_output_ordered_leaves(payload: dict[str, Any], param_name: str):
         for output in payload.get("values") or payload.get("Values") or []:
             if output.get("ParamName") != param_name:
                 continue
             inner_tree = output.get("InnerTree") or {}
-            for branch in inner_tree.values():
+            for path in sorted(inner_tree.keys()):
+                branch = inner_tree[path]
+                if not isinstance(branch, list):
+                    continue
                 for leaf in branch:
                     if isinstance(leaf, dict):
                         yield leaf
@@ -208,6 +220,33 @@ class ComputeService:
                 leaves.append(parsed)
         return leaves or None
 
+    def _extract_string_leaves(
+        self,
+        payload: dict[str, Any],
+        param_name: str,
+    ) -> list[str] | None:
+        values: list[str] = []
+        for leaf in self._iter_output_ordered_leaves(payload, param_name):
+            data = leaf.get("data")
+            if data is None:
+                continue
+            value = self._strip_wrapping_quotes(str(data))
+            if value:
+                values.append(value)
+        return values or None
+
+    def _extract_point_leaves(
+        self,
+        payload: dict[str, Any],
+        param_name: str,
+    ) -> list[dict[str, Any]] | None:
+        points: list[dict[str, Any]] = []
+        for leaf in self._iter_output_ordered_leaves(payload, param_name):
+            point = self._point_dict_from_leaf(leaf)
+            if point is not None:
+                points.append(point)
+        return points or None
+
     @staticmethod
     def _geometry_dict_from_leaf(leaf: dict[str, Any]) -> dict[str, Any] | None:
         data = leaf.get("data")
@@ -216,6 +255,41 @@ class ComputeService:
         parsed = ComputeService._coerce_leaf_parsed(data)
         if isinstance(parsed, dict):
             return parsed
+        return None
+
+    @staticmethod
+    def _point_dict_from_parsed(parsed: Any) -> dict[str, Any] | None:
+        if not isinstance(parsed, dict):
+            return None
+        if "archive3dm" in parsed and "data" in parsed:
+            return parsed
+        x = parsed.get("X", parsed.get("x"))
+        y = parsed.get("Y", parsed.get("y"))
+        if x is None or y is None:
+            return None
+        z = parsed.get("Z", parsed.get("z", 0.0))
+        return {"x": float(x), "y": float(y), "z": float(z or 0.0)}
+
+    @staticmethod
+    def _point_dict_from_leaf(leaf: dict[str, Any]) -> dict[str, Any] | None:
+        data = leaf.get("data")
+        if data is None:
+            return None
+        parsed = ComputeService._coerce_leaf_parsed(data)
+        if parsed is not None:
+            point = ComputeService._point_dict_from_parsed(parsed)
+            if point is not None:
+                return point
+        if isinstance(data, dict):
+            return ComputeService._point_dict_from_parsed(data)
+        if isinstance(data, str):
+            text = data.strip()
+            if not text:
+                return None
+            try:
+                return ComputeService._point_dict_from_parsed(json.loads(text))
+            except json.JSONDecodeError:
+                return None
         return None
 
     @staticmethod

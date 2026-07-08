@@ -66,6 +66,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             layer_b64,
             assigned_meshes3d,
             input_text,
+            input_text_pt,
             unassigned_data,
             unassigned_meshes3d,
         ) = service.solve_summon2d_with_meshes3d(path, filename=filename, run_nesting=True)
@@ -98,6 +99,10 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "hasData": bool(input_text),
             "dataLength": len(input_text or []),
         }
+        routing[config.SUMMON_INPUT_TEXT_PT_OUTPUT] = {
+            "hasData": bool(input_text_pt),
+            "dataLength": len(input_text_pt or []),
+        }
         routing[config.SUMMON_UNASSIGNED_ID_OUTPUT] = {
             "hasData": bool(unassigned_ids),
             "dataLength": len(unassigned_ids),
@@ -118,6 +123,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "dxfText": dxf_text,
             "assignedMeshes3d": assigned_meshes3d,
             "inputText": input_text,
+            "inputTextPt": input_text_pt,
             "boundaries": geometry_data["boundaries"],
             "blockInserts": geometry_data["blockInserts"],
             "schemeOutliers": geometry_data["schemeOutliers"],
