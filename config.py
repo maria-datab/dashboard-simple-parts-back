@@ -30,7 +30,7 @@ if RUN_LOCALLY:
     COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_LOCAL", "")
 else:
     COMPUTE_BASE_URL = os.getenv(
-        "COMPUTE_BASE_URL_PROD", "http://13.51.80.211"
+        "COMPUTE_BASE_URL_PROD", "http://13.63.222.45"
     ).rstrip("/")
     COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_PROD", "")
 
