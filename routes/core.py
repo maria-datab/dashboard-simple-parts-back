@@ -62,12 +62,15 @@ def _solve_hops(upload, *, run_nesting: bool = True):
 
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
-        layer_b64, meshes3d, unassigned_data = service.solve_summon2d_with_meshes3d(
-            path, filename=filename, run_nesting=True
-        )
+        (
+            layer_b64,
+            assigned_meshes3d,
+            input_text,
+            unassigned_data,
+            unassigned_meshes3d,
+        ) = service.solve_summon2d_with_meshes3d(path, filename=filename, run_nesting=True)
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
-        unassigned_count = len(unassigned_ids) or len(unassigned_reasons)
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
         apply_nesting_layer_colors_to_path(summoned_path)
@@ -80,14 +83,20 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             }
             for name in config.SUMMON_LAYER_OUTPUTS
         }
-        meshes3d_json = json.dumps(meshes3d, separators=(",", ":")) if meshes3d else ""
-        routing[config.SUMMON_3D_DXF_OUTPUT] = {
-            "hasData": bool(meshes3d),
-            "dataLength": len(meshes3d_json),
+        assigned_meshes3d_json = (
+            json.dumps(assigned_meshes3d, separators=(",", ":")) if assigned_meshes3d else ""
+        )
+        routing[config.SUMMON_ASSIGNED_BREPS_OUTPUT] = {
+            "hasData": bool(assigned_meshes3d),
+            "dataLength": len(assigned_meshes3d_json),
         }
         routing[config.SUMMON_UNASSIGNED_BREPS_OUTPUT] = {
-            "hasData": bool(unassigned_count),
-            "dataLength": unassigned_count,
+            "hasData": bool(unassigned_meshes3d),
+            "dataLength": len(unassigned_meshes3d or []),
+        }
+        routing[config.SUMMON_INPUT_TEXT_OUTPUT] = {
+            "hasData": bool(input_text),
+            "dataLength": len(input_text or []),
         }
         routing[config.SUMMON_UNASSIGNED_ID_OUTPUT] = {
             "hasData": bool(unassigned_ids),
@@ -107,12 +116,14 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         return {
             "jobId": job_id,
             "dxfText": dxf_text,
-            "meshes3d": meshes3d,
+            "assignedMeshes3d": assigned_meshes3d,
+            "inputText": input_text,
             "boundaries": geometry_data["boundaries"],
             "blockInserts": geometry_data["blockInserts"],
             "schemeOutliers": geometry_data["schemeOutliers"],
             "unassignedIds": unassigned_ids,
             "unassignedReasons": unassigned_reasons,
+            "unassignedMeshes3d": unassigned_meshes3d,
             "routing": routing,
         }, None
     except ComputeServiceError as exc:

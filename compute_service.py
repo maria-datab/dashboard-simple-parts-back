@@ -43,15 +43,29 @@ class ComputeService:
 
     def solve_summon2d_with_meshes3d(
         self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
-    ) -> tuple[dict[str, str], list[dict[str, Any]] | None, dict[str, list[str]]]:
-        """Run summon2d once; return 2D layer outputs, optional 3D-DXF mesh JSON, and unassigned info."""
+    ) -> tuple[
+        dict[str, str],
+        list[dict[str, Any]] | None,
+        list[dict[str, Any]] | None,
+        dict[str, list[str]],
+        list[dict[str, Any]] | None,
+    ]:
+        """Run summon2d once; return layers, assigned meshes, input text, unassigned metadata, unassigned meshes."""
         response_data = self._solve_summon2d_response(
             file_path, filename=filename, run_nesting=run_nesting
         )
         return (
             self._extract_layer_outputs(response_data),
-            self._extract_meshes_3d(response_data),
+            self._extract_meshes_3d(
+                response_data, param_name=config.SUMMON_ASSIGNED_BREPS_OUTPUT
+            ),
+            self._extract_geometry_leaves(
+                response_data, config.SUMMON_INPUT_TEXT_OUTPUT
+            ),
             self._extract_unassigned(response_data),
+            self._extract_meshes_3d(
+                response_data, param_name=config.SUMMON_UNASSIGNED_BREPS_OUTPUT
+            ),
         )
 
     def solve_meshes3d_only(
@@ -123,33 +137,103 @@ class ComputeService:
             raise ComputeServiceError(msg)
         return layer_b64
 
-    def _extract_meshes_3d(self, payload: dict[str, Any]) -> list[dict[str, Any]] | None:
-        raw_items = self._extract_all_output_texts(payload, config.SUMMON_3D_DXF_OUTPUT)
-        if not raw_items:
+    def _extract_meshes_3d(
+        self,
+        payload: dict[str, Any],
+        param_name: str | None = None,
+    ) -> list[dict[str, Any]] | None:
+        param_name = param_name or config.SUMMON_3D_DXF_OUTPUT
+        optional = param_name in (
+            config.SUMMON_ASSIGNED_BREPS_OUTPUT,
+            config.SUMMON_UNASSIGNED_BREPS_OUTPUT,
+        )
+        meshes: list[dict[str, Any]] = []
+        leaf_count = 0
+        for data in self._iter_output_leaf_data(payload, param_name):
+            leaf_count += 1
+            meshes.extend(self._mesh_dicts_from_leaf(data))
+        if not meshes:
+            if optional or leaf_count == 0:
+                return None
+            raise ComputeServiceError(
+                f"{param_name} JSON must be a mesh array or {{'meshes': [...]}}"
+            )
+        return meshes
+
+    @staticmethod
+    def _iter_output_leaf_data(payload: dict[str, Any], param_name: str):
+        for output in payload.get("values") or payload.get("Values") or []:
+            if output.get("ParamName") != param_name:
+                continue
+            inner_tree = output.get("InnerTree") or {}
+            for branch in inner_tree.values():
+                for leaf in branch:
+                    if isinstance(leaf, dict):
+                        yield leaf
+
+    @staticmethod
+    def _coerce_leaf_parsed(data: Any) -> Any | None:
+        if isinstance(data, dict):
+            parsed: Any = data
+        elif isinstance(data, str):
+            text = data.strip()
+            if not text:
+                return None
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                return None
+        else:
             return None
 
-        if len(raw_items) == 1:
-            parsed = self._parse_mesh_json_text(raw_items[0])
-            normalized = self._normalize_parsed_meshes(parsed)
-            if normalized is not None:
-                return normalized
-
-        meshes: list[dict[str, Any]] = []
-        for raw in raw_items:
+        while isinstance(parsed, str):
+            text = parsed.strip()
+            if not text:
+                return None
             try:
-                parsed = json.loads(raw)
+                parsed = json.loads(text)
             except json.JSONDecodeError:
-                continue
-            if isinstance(parsed, dict) and self._is_rhino3dm_mesh_json(parsed):
-                meshes.append(parsed)
-            elif isinstance(parsed, dict) and parsed.get("type") == "BufferGeometry":
-                meshes.append(parsed)
-        if meshes:
-            return meshes
+                break
+        return parsed if isinstance(parsed, (dict, list)) else None
 
-        raise ComputeServiceError(
-            f"{config.SUMMON_3D_DXF_OUTPUT} JSON must be a mesh array or {{'meshes': [...]}}"
-        )
+    def _extract_geometry_leaves(
+        self,
+        payload: dict[str, Any],
+        param_name: str,
+    ) -> list[dict[str, Any]] | None:
+        leaves: list[dict[str, Any]] = []
+        for leaf in self._iter_output_leaf_data(payload, param_name):
+            parsed = self._geometry_dict_from_leaf(leaf)
+            if parsed is not None:
+                leaves.append(parsed)
+        return leaves or None
+
+    @staticmethod
+    def _geometry_dict_from_leaf(leaf: dict[str, Any]) -> dict[str, Any] | None:
+        data = leaf.get("data")
+        if data is None:
+            return None
+        parsed = ComputeService._coerce_leaf_parsed(data)
+        if isinstance(parsed, dict):
+            return parsed
+        return None
+
+    @staticmethod
+    def _mesh_dicts_from_leaf(leaf: dict[str, Any]) -> list[dict[str, Any]]:
+        data = leaf.get("data")
+        if data is None:
+            return []
+        parsed = ComputeService._coerce_leaf_parsed(data)
+        if parsed is None:
+            return []
+        normalized = ComputeService._normalize_parsed_meshes(parsed)
+        if normalized is not None:
+            return normalized
+        if isinstance(parsed, dict) and ComputeService._is_rhino3dm_mesh_json(parsed):
+            return [parsed]
+        if isinstance(parsed, dict) and parsed.get("type") == "BufferGeometry":
+            return [parsed]
+        return []
 
     def _extract_all_output_texts(self, payload: dict[str, Any], param_name: str) -> list[str]:
         return self._extract_all_output_texts_static(payload, param_name)
