@@ -44,6 +44,10 @@ SUMMON_FILENAME_PARAM = "file_name"
 SUMMON_RUN_PARAM = "Run"
 SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bores", "Text", "Sheets")
 SUMMON_3D_DXF_OUTPUT = "3D-DXF"
+SUMMON_UNASSIGNED_BREPS_OUTPUT = "UnassignedBreps"
+SUMMON_UNASSIGNED_REASON_OUTPUT = "UnassignedReason"
+SUMMON_UNASSIGNED_ID_OUTPUT = "UnassignedIds"
+SUMMON_UNASSIGNED_ID_OUTPUT_FALLBACK = "UnassignedId"
 
 
 def definition_gh_path(definition_id: str | None = None) -> Path:

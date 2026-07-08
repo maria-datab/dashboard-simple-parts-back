@@ -43,14 +43,15 @@ class ComputeService:
 
     def solve_summon2d_with_meshes3d(
         self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
-    ) -> tuple[dict[str, str], list[dict[str, Any]] | None]:
-        """Run summon2d once; return 2D layer outputs and optional 3D-DXF mesh JSON."""
+    ) -> tuple[dict[str, str], list[dict[str, Any]] | None, dict[str, list[str]]]:
+        """Run summon2d once; return 2D layer outputs, optional 3D-DXF mesh JSON, and unassigned info."""
         response_data = self._solve_summon2d_response(
             file_path, filename=filename, run_nesting=run_nesting
         )
         return (
             self._extract_layer_outputs(response_data),
             self._extract_meshes_3d(response_data),
+            self._extract_unassigned(response_data),
         )
 
     def solve_meshes3d_only(
@@ -153,6 +154,56 @@ class ComputeService:
     def _extract_all_output_texts(self, payload: dict[str, Any], param_name: str) -> list[str]:
         return self._extract_all_output_texts_static(payload, param_name)
 
+    def _extract_unassigned(self, payload: dict[str, Any]) -> dict[str, list[str]]:
+        return self._extract_unassigned_static(payload)
+
+    @staticmethod
+    def _strip_wrapping_quotes(value: str) -> str:
+        trimmed = str(value).strip()
+        while len(trimmed) >= 2 and trimmed[0] == trimmed[-1] and trimmed[0] in "\"'":
+            trimmed = trimmed[1:-1].strip()
+        return trimmed
+
+    @staticmethod
+    def _format_unassigned_reason(reason: str) -> str:
+        trimmed = ComputeService._strip_wrapping_quotes(reason)
+        normalized = trimmed.casefold()
+        fit_in_sheet = "failed nesting, most likely parts that could not be fit in a sheet"
+        if normalized == fit_in_sheet or (
+            "could not be fit" in normalized and "sheet" in normalized
+        ):
+            return "These parts could not be fit into sheet"
+        return trimmed
+
+    @staticmethod
+    def _extract_unassigned_ids_static(payload: dict[str, Any]) -> list[str]:
+        for param_name in (
+            config.SUMMON_UNASSIGNED_ID_OUTPUT,
+            config.SUMMON_UNASSIGNED_ID_OUTPUT_FALLBACK,
+        ):
+            ids = [
+                ComputeService._strip_wrapping_quotes(id_value)
+                for id_value in ComputeService._extract_all_output_values_static(
+                    payload, param_name
+                )
+            ]
+            ids = [id_value for id_value in ids if id_value]
+            if ids:
+                return ids
+        return []
+
+    @staticmethod
+    def _extract_unassigned_static(payload: dict[str, Any]) -> dict[str, list[str]]:
+        ids = ComputeService._extract_unassigned_ids_static(payload)
+        reasons = [
+            ComputeService._format_unassigned_reason(reason)
+            for reason in ComputeService._extract_all_output_values_static(
+                payload, config.SUMMON_UNASSIGNED_REASON_OUTPUT
+            )
+        ]
+        reasons = [reason for reason in reasons if reason]
+        return {"ids": ids, "reasons": list(dict.fromkeys(reasons))}
+
     @staticmethod
     def _parse_mesh_json_text(raw: str) -> Any:
         try:
@@ -180,7 +231,15 @@ class ComputeService:
 
     @staticmethod
     def _extract_all_output_texts_static(payload: dict[str, Any], param_name: str) -> list[str]:
-        texts: list[str] = []
+        return [
+            value
+            for value in ComputeService._extract_all_output_values_static(payload, param_name)
+            if value
+        ]
+
+    @staticmethod
+    def _extract_all_output_values_static(payload: dict[str, Any], param_name: str) -> list[str]:
+        values: list[str] = []
         for output in payload.get("values") or payload.get("Values") or []:
             if output.get("ParamName") != param_name:
                 continue
@@ -188,9 +247,23 @@ class ComputeService:
             for branch in inner_tree.values():
                 for leaf in branch:
                     data = leaf.get("data")
-                    if data is not None and str(data).strip():
-                        texts.append(str(data))
-        return texts
+                    if data is None:
+                        continue
+                    value = str(data).strip()
+                    if value:
+                        values.append(value)
+        return values
+
+    @staticmethod
+    def _count_output_leaves_static(payload: dict[str, Any], param_name: str) -> int:
+        count = 0
+        for output in payload.get("values") or payload.get("Values") or []:
+            if output.get("ParamName") != param_name:
+                continue
+            inner_tree = output.get("InnerTree") or {}
+            for branch in inner_tree.values():
+                count += len(branch)
+        return count
 
     @staticmethod
     def _summarize_gh_messages(payload: dict[str, Any]) -> str:

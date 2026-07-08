@@ -62,9 +62,12 @@ def _solve_hops(upload, *, run_nesting: bool = True):
 
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
-        layer_b64, meshes3d = service.solve_summon2d_with_meshes3d(
+        layer_b64, meshes3d, unassigned_data = service.solve_summon2d_with_meshes3d(
             path, filename=filename, run_nesting=True
         )
+        unassigned_ids = unassigned_data["ids"]
+        unassigned_reasons = unassigned_data["reasons"]
+        unassigned_count = len(unassigned_ids) or len(unassigned_reasons)
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
         apply_nesting_layer_colors_to_path(summoned_path)
@@ -82,6 +85,18 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "hasData": bool(meshes3d),
             "dataLength": len(meshes3d_json),
         }
+        routing[config.SUMMON_UNASSIGNED_BREPS_OUTPUT] = {
+            "hasData": bool(unassigned_count),
+            "dataLength": unassigned_count,
+        }
+        routing[config.SUMMON_UNASSIGNED_ID_OUTPUT] = {
+            "hasData": bool(unassigned_ids),
+            "dataLength": len(unassigned_ids),
+        }
+        routing[config.SUMMON_UNASSIGNED_REASON_OUTPUT] = {
+            "hasData": bool(unassigned_reasons),
+            "dataLength": len(unassigned_reasons),
+        }
 
         job_dir = os.path.join(JOBS_DIR, job_id)
         output_dir = os.path.join(job_dir, "output")
@@ -96,6 +111,8 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "boundaries": geometry_data["boundaries"],
             "blockInserts": geometry_data["blockInserts"],
             "schemeOutliers": geometry_data["schemeOutliers"],
+            "unassignedIds": unassigned_ids,
+            "unassignedReasons": unassigned_reasons,
             "routing": routing,
         }, None
     except ComputeServiceError as exc:
