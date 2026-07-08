@@ -42,7 +42,11 @@ def _input_suffix(filename: str) -> str:
     return suffix if suffix in (".dxf", ".3dm") else ".dxf"
 
 
-def _solve_hops(upload):
+def _parse_run_nesting() -> bool:
+    return request.form.get("run", "true").lower() in ("1", "true", "yes")
+
+
+def _solve_hops(upload, *, run_nesting: bool = True):
     filename = os.path.basename(upload.filename or "input.dxf")
     suffix = _input_suffix(filename)
     fd, path = tempfile.mkstemp(suffix=suffix)
@@ -51,10 +55,16 @@ def _solve_hops(upload):
     job_id = str(uuid4())
     try:
         upload.save(path)
+        service = create_service()
+        if not run_nesting:
+            meshes3d = service.solve_meshes3d_only(path, filename=filename)
+            return {"meshes3d": meshes3d}, None
+
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
-        service = create_service()
-        layer_b64, meshes3d = service.solve_summon2d_with_meshes3d(path, filename=filename)
+        layer_b64, meshes3d = service.solve_summon2d_with_meshes3d(
+            path, filename=filename, run_nesting=True
+        )
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
         apply_nesting_layer_colors_to_path(summoned_path)
@@ -102,7 +112,7 @@ def compute_summon_preview():
     upload = request.files.get("file")
     if not upload:
         return jsonify({"error": "Missing file"}), 400
-    payload, err = _solve_hops(upload)
+    payload, err = _solve_hops(upload, run_nesting=_parse_run_nesting())
     if err:
         return err
     return jsonify(payload)
@@ -113,7 +123,7 @@ def hops_solve():
     upload = request.files.get("file")
     if not upload:
         return jsonify({"error": "Missing file"}), 400
-    payload, err = _solve_hops(upload)
+    payload, err = _solve_hops(upload, run_nesting=_parse_run_nesting())
     if err:
         return err
     return jsonify(payload)

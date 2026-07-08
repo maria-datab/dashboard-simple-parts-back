@@ -41,6 +41,7 @@ DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2
 
 SUMMON_FILE_PARAM = "serialized_file"
 SUMMON_FILENAME_PARAM = "file_name"
+SUMMON_RUN_PARAM = "Run"
 SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bores", "Text", "Sheets")
 SUMMON_3D_DXF_OUTPUT = "3D-DXF"
 
