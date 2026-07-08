@@ -32,22 +32,39 @@ class ComputeService:
         self.definition_path = definition_path
         self.request_timeout_seconds = request_timeout_seconds
 
-    def solve_summon2d(self, file_path: str, filename: str | None = None) -> dict[str, str]:
+    def solve_summon2d(
+        self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
+    ) -> dict[str, str]:
         """Send base64 CAD file to GH; return per-layer base64 flat DXFs."""
-        response_data = self._solve_summon2d_response(file_path, filename=filename)
+        response_data = self._solve_summon2d_response(
+            file_path, filename=filename, run_nesting=run_nesting
+        )
         return self._extract_layer_outputs(response_data)
 
     def solve_summon2d_with_meshes3d(
-        self, file_path: str, filename: str | None = None
+        self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
     ) -> tuple[dict[str, str], list[dict[str, Any]] | None]:
         """Run summon2d once; return 2D layer outputs and optional 3D-DXF mesh JSON."""
-        response_data = self._solve_summon2d_response(file_path, filename=filename)
+        response_data = self._solve_summon2d_response(
+            file_path, filename=filename, run_nesting=run_nesting
+        )
         return (
             self._extract_layer_outputs(response_data),
             self._extract_meshes_3d(response_data),
         )
 
-    def _solve_summon2d_response(self, file_path: str, filename: str | None = None) -> dict[str, Any]:
+    def solve_meshes3d_only(
+        self, file_path: str, filename: str | None = None
+    ) -> list[dict[str, Any]] | None:
+        """Run GH with Run=false; return only 3D-DXF mesh JSON."""
+        response_data = self._solve_summon2d_response(
+            file_path, filename=filename, run_nesting=False
+        )
+        return self._extract_meshes_3d(response_data)
+
+    def _solve_summon2d_response(
+        self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
+    ) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
 
@@ -64,6 +81,12 @@ class ComputeService:
                 "ParamName": config.SUMMON_FILENAME_PARAM,
                 "InnerTree": {
                     GH_SCALAR_PATH: [{"type": "System.String", "data": filename}]
+                },
+            },
+            {
+                "ParamName": config.SUMMON_RUN_PARAM,
+                "InnerTree": {
+                    GH_SCALAR_PATH: [{"type": "System.Boolean", "data": run_nesting}]
                 },
             },
         ]
