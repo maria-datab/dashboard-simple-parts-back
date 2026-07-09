@@ -51,6 +51,9 @@ SUMMON_INPUT_TEXT_PT_OUTPUT = "InputTextPt"
 SUMMON_UNASSIGNED_REASON_OUTPUT = "UnassignedReason"
 SUMMON_UNASSIGNED_ID_OUTPUT = "UnassignedIds"
 SUMMON_UNASSIGNED_ID_OUTPUT_FALLBACK = "UnassignedId"
+SUMMON_UNASSIGNED_DXF_OUTPUT = "UnassignedDXF"
+SUMMON_UNASSIGNED_TEXT_OUTPUT = "UnassignedText"
+SUMMON_UNASSIGNED_TEXT_PT_OUTPUT = "UnassignedTextPt"
 
 
 def definition_gh_path(definition_id: str | None = None) -> Path:

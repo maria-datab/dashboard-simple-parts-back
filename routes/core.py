@@ -17,6 +17,7 @@ from dxf_serializer import (
     merge_summoned_layer_dxfs,
     normalize_summoned_layers_for_export,
     strip_text_layer,
+    write_unassigned_dxf,
 )
 from llm_chat import parse_chat_intent
 from routes._paths import JOBS_DIR
@@ -69,6 +70,9 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             input_text_pt,
             unassigned_data,
             unassigned_meshes3d,
+            unassigned_dxf_b64,
+            unassigned_text,
+            unassigned_text_pt,
         ) = service.solve_summon2d_with_meshes3d(path, filename=filename, run_nesting=True)
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
@@ -111,12 +115,31 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "hasData": bool(unassigned_reasons),
             "dataLength": len(unassigned_reasons),
         }
+        routing[config.SUMMON_UNASSIGNED_DXF_OUTPUT] = {
+            "hasData": bool(str(unassigned_dxf_b64 or "").strip()),
+            "dataLength": len(unassigned_dxf_b64 or ""),
+        }
+        routing[config.SUMMON_UNASSIGNED_TEXT_OUTPUT] = {
+            "hasData": bool(unassigned_text),
+            "dataLength": len(unassigned_text or []),
+        }
+        routing[config.SUMMON_UNASSIGNED_TEXT_PT_OUTPUT] = {
+            "hasData": bool(unassigned_text_pt),
+            "dataLength": len(unassigned_text_pt or []),
+        }
 
         job_dir = os.path.join(JOBS_DIR, job_id)
         output_dir = os.path.join(job_dir, "output")
         os.makedirs(output_dir, exist_ok=True)
         Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
         Path(os.path.join(output_dir, "result.dxf")).write_text(dxf_text, encoding="utf-8")
+        unassigned_dxf_path = os.path.join(output_dir, "unassigned.dxf")
+        has_unassigned_dxf = write_unassigned_dxf(
+            unassigned_dxf_b64 or "",
+            unassigned_dxf_path,
+            texts=unassigned_text,
+            text_points=unassigned_text_pt,
+        )
 
         return {
             "jobId": job_id,
@@ -130,6 +153,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "unassignedIds": unassigned_ids,
             "unassignedReasons": unassigned_reasons,
             "unassignedMeshes3d": unassigned_meshes3d,
+            "hasUnassignedDxf": has_unassigned_dxf,
             "routing": routing,
         }, None
     except ComputeServiceError as exc:
@@ -188,4 +212,18 @@ def download_job(job_id):
         mimetype="application/dxf",
         as_attachment=True,
         download_name="result-no-text.dxf",
+    )
+
+
+@bp.get("/api/jobs/<job_id>/download/unassigned")
+def download_unassigned_job(job_id):
+    unassigned_path = os.path.join(JOBS_DIR, job_id, "output", "unassigned.dxf")
+    if not os.path.isfile(unassigned_path):
+        return jsonify({"error": "Unassigned DXF not found"}), 404
+
+    return send_file(
+        unassigned_path,
+        mimetype="application/dxf",
+        as_attachment=True,
+        download_name="unassigned.dxf",
     )

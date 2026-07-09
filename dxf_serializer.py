@@ -121,6 +121,83 @@ def is_3d_dxf(path: str) -> bool:
     return False
 
 
+DEFAULT_UNASSIGNED_TEXT_HEIGHT = 50.0
+
+
+def _decode_base64_dxf(b64_text: str):
+    import os
+    import tempfile
+
+    import ezdxf
+
+    payload = str(b64_text or "").strip()
+    if not payload:
+        return None
+    fd = None
+    temp_path = None
+    try:
+        fd, temp_path = tempfile.mkstemp(suffix=".dxf")
+        os.write(fd, base64.b64decode(payload))
+        os.close(fd)
+        fd = None
+        return ezdxf.readfile(temp_path)
+    except Exception:
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+
+
+def _append_text_labels(doc, texts: list[str] | None, text_points: list[dict] | None) -> None:
+    from layer_scheme import LAYER_TEXT
+
+    if not texts or not text_points:
+        return
+
+    if LAYER_TEXT not in doc.layers:
+        doc.layers.add(LAYER_TEXT)
+
+    msp = doc.modelspace()
+    count = min(len(texts), len(text_points))
+    for index in range(count):
+        text = str(texts[index] or "").strip()
+        if not text:
+            continue
+        point = text_points[index] or {}
+        x = point.get("x")
+        y = point.get("y")
+        if x is None or y is None:
+            continue
+        z = float(point.get("z") or 0.0)
+        msp.add_text(
+            text,
+            dxfattribs={
+                "layer": LAYER_TEXT,
+                "insert": (float(x), float(y), z),
+                "height": DEFAULT_UNASSIGNED_TEXT_HEIGHT,
+            },
+        )
+
+
+def write_unassigned_dxf(
+    b64_geometry: str,
+    output_path: str,
+    *,
+    texts: list[str] | None = None,
+    text_points: list[dict] | None = None,
+) -> bool:
+    """Decode GH UnassignedDXF geometry and append paired label TEXT entities."""
+    doc = _decode_base64_dxf(b64_geometry)
+    if doc is None:
+        return False
+
+    _append_text_labels(doc, texts, text_points)
+    doc.saveas(output_path)
+    return True
+
+
 if __name__ == "__main__":
     import sys
     path = sys.argv[1] if len(sys.argv) > 1 else "input.dxf"

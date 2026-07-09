@@ -50,8 +50,11 @@ class ComputeService:
         list[dict[str, Any]] | None,
         dict[str, list[str]],
         list[dict[str, Any]] | None,
+        str | None,
+        list[str] | None,
+        list[dict[str, Any]] | None,
     ]:
-        """Run summon2d once; return layers, assigned meshes, input text, points, unassigned metadata, unassigned meshes."""
+        """Run summon2d once; return layers, meshes, input/unassigned text, and unassigned DXF."""
         response_data = self._solve_summon2d_response(
             file_path, filename=filename, run_nesting=run_nesting
         )
@@ -69,6 +72,15 @@ class ComputeService:
             self._extract_unassigned(response_data),
             self._extract_meshes_3d(
                 response_data, param_name=config.SUMMON_UNASSIGNED_BREPS_OUTPUT
+            ),
+            self._try_extract_output_text(
+                response_data, config.SUMMON_UNASSIGNED_DXF_OUTPUT
+            ),
+            self._extract_string_leaves(
+                response_data, config.SUMMON_UNASSIGNED_TEXT_OUTPUT
+            ),
+            self._extract_point_leaves(
+                response_data, config.SUMMON_UNASSIGNED_TEXT_PT_OUTPUT
             ),
         )
 
