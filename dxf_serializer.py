@@ -96,15 +96,17 @@ def apply_nesting_layer_colors_to_path(path: str) -> None:
     doc.saveas(path)
 
 
-def strip_text_layer(doc) -> None:
-    """Remove Text layer entities and the layer table entry."""
-    from layer_scheme import LAYER_TEXT
-
-    for entity in list(doc.modelspace()):
-        if entity.dxf.layer == LAYER_TEXT:
-            doc.modelspace().delete_entity(entity)
-    if LAYER_TEXT in doc.layers:
-        doc.layers.remove(LAYER_TEXT)
+def exclude_layers(doc, layer_names: set[str]) -> None:
+    """Remove entities on the given layers and their layer-table entries."""
+    if not layer_names:
+        return
+    msp = doc.modelspace()
+    for entity in list(msp):
+        if entity.dxf.layer in layer_names:
+            msp.delete_entity(entity)
+    for layer_name in layer_names:
+        if layer_name in doc.layers:
+            doc.layers.remove(layer_name)
 
 
 def is_3d_dxf(path: str) -> bool:
