@@ -14,9 +14,9 @@ from compute_service import ComputeServiceError, create_service
 from dxf_serializer import (
     apply_nesting_layer_colors,
     apply_nesting_layer_colors_to_path,
+    exclude_layers,
     merge_summoned_layer_dxfs,
     normalize_summoned_layers_for_export,
-    strip_text_layer,
     write_unassigned_dxf,
 )
 from llm_chat import parse_chat_intent
@@ -210,8 +210,8 @@ def download_job(job_id):
     if not os.path.isfile(result_path):
         return jsonify({"error": "Job not found"}), 404
 
-    include_text = request.args.get("includeText", "true").lower() != "false"
-    if include_text:
+    exclude = {x for x in request.args.get("excludeLayers", "").split(",") if x}
+    if not exclude:
         return send_file(
             result_path,
             mimetype="application/dxf",
@@ -220,7 +220,7 @@ def download_job(job_id):
         )
 
     doc = ezdxf.readfile(result_path)
-    strip_text_layer(doc)
+    exclude_layers(doc, exclude)
     apply_nesting_layer_colors(doc)
     stream = StringIO()
     doc.write(stream)
@@ -228,7 +228,7 @@ def download_job(job_id):
         BytesIO(stream.getvalue().encode("utf-8")),
         mimetype="application/dxf",
         as_attachment=True,
-        download_name="result-no-text.dxf",
+        download_name="result.dxf",
     )
 
 
