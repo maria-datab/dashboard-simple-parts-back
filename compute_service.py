@@ -8,7 +8,7 @@ from typing import Any
 from urllib import error, request
 
 import config
-from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs
+from dxf_serializer import decode_base64_dxf_text, encode_file_to_base64, merge_summoned_layer_dxfs
 
 _GRASSHOPPER_CALL_LOCK = threading.Lock()
 
@@ -102,6 +102,34 @@ class ComputeService:
             file_path, filename=filename, run_nesting=False
         )
         return self._extract_meshes_3d(response_data)
+
+    def solve_dwg_preview_only(
+        self, file_path: str, filename: str | None = None
+    ) -> tuple[str, list[str] | None, list[dict[str, Any]] | None]:
+        """Run GH with Run=false; return DWG curves as DXF text plus label strings/points."""
+        response_data = self._solve_summon2d_response(
+            file_path, filename=filename, run_nesting=False
+        )
+        b64_text = self._try_extract_output_text(
+            response_data, config.SUMMON_DWG_OUTPUT
+        )
+        if not b64_text:
+            raise ComputeServiceError(
+                f"Compute returned no data for {config.SUMMON_DWG_OUTPUT} output"
+            )
+        try:
+            preview_dxf_text = decode_base64_dxf_text(b64_text)
+        except ValueError as exc:
+            raise ComputeServiceError(
+                f"{config.SUMMON_DWG_OUTPUT} output is not valid base64 DXF: {exc}"
+            ) from exc
+        dwg_text = self._extract_string_leaves(
+            response_data, config.SUMMON_DWG_TEXT_OUTPUT
+        )
+        dwg_text_pt = self._extract_point_leaves(
+            response_data, config.SUMMON_DWG_TEXT_PT_OUTPUT
+        )
+        return preview_dxf_text, dwg_text, dwg_text_pt
 
     def _solve_summon2d_response(
         self,

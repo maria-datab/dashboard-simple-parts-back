@@ -40,7 +40,7 @@ def chat():
 
 def _input_suffix(filename: str) -> str:
     suffix = Path(filename or "input.dxf").suffix.lower()
-    return suffix if suffix in (".dxf", ".3dm") else ".dxf"
+    return suffix if suffix in (".dxf", ".3dm", ".dwg") else ".dxf"
 
 
 def _parse_run_nesting() -> bool:
@@ -58,6 +58,15 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         upload.save(path)
         service = create_service()
         if not run_nesting:
+            if suffix == ".dwg":
+                preview_dxf_text, dwg_text, dwg_text_pt = service.solve_dwg_preview_only(
+                    path, filename=filename
+                )
+                return {
+                    "previewDxfText": preview_dxf_text,
+                    "dwgText": dwg_text,
+                    "dwgTextPt": dwg_text_pt,
+                }, None
             meshes3d = service.solve_meshes3d_only(path, filename=filename)
             return {"meshes3d": meshes3d}, None
 

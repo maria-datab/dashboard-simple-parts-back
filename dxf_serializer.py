@@ -8,6 +8,14 @@ def encode_file_to_base64(filepath: str) -> str:
     return base64.b64encode(raw_bytes).decode("ascii")
 
 
+def decode_base64_dxf_text(b64_text: str) -> str:
+    """Decode a base64 DXF payload from Grasshopper into plain DXF text."""
+    payload = str(b64_text or "").strip()
+    if not payload:
+        raise ValueError("empty base64 DXF payload")
+    return base64.b64decode(payload).decode("utf-8", errors="replace")
+
+
 def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> None:
     """Decode per-layer base64 DXF strings and write one multi-layer flat DXF."""
     import os
