@@ -42,7 +42,13 @@ class ComputeService:
         return self._extract_layer_outputs(response_data)
 
     def solve_summon2d_with_meshes3d(
-        self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
+        self,
+        file_path: str,
+        filename: str | None = None,
+        *,
+        run_nesting: bool = True,
+        sheet_width: int | None = None,
+        sheet_height: int | None = None,
     ) -> tuple[
         dict[str, str],
         list[dict[str, Any]] | None,
@@ -56,7 +62,11 @@ class ComputeService:
     ]:
         """Run summon2d once; return layers, meshes, input/unassigned text, and unassigned DXF."""
         response_data = self._solve_summon2d_response(
-            file_path, filename=filename, run_nesting=run_nesting
+            file_path,
+            filename=filename,
+            run_nesting=run_nesting,
+            sheet_width=sheet_width,
+            sheet_height=sheet_height,
         )
         return (
             self._extract_layer_outputs(response_data),
@@ -94,7 +104,13 @@ class ComputeService:
         return self._extract_meshes_3d(response_data)
 
     def _solve_summon2d_response(
-        self, file_path: str, filename: str | None = None, *, run_nesting: bool = True
+        self,
+        file_path: str,
+        filename: str | None = None,
+        *,
+        run_nesting: bool = True,
+        sheet_width: int | None = None,
+        sheet_height: int | None = None,
     ) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
@@ -121,6 +137,27 @@ class ComputeService:
                 },
             },
         ]
+        if sheet_width is not None and sheet_height is not None:
+            values.extend(
+                [
+                    {
+                        "ParamName": "SheetWidth",
+                        "InnerTree": {
+                            GH_SCALAR_PATH: [
+                                {"type": "System.Int32", "data": int(sheet_width)}
+                            ]
+                        },
+                    },
+                    {
+                        "ParamName": "SheetHeight",
+                        "InnerTree": {
+                            GH_SCALAR_PATH: [
+                                {"type": "System.Int32", "data": int(sheet_height)}
+                            ]
+                        },
+                    },
+                ]
+            )
         payload = self._compute_post(
             "/grasshopper",
             {

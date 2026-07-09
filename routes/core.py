@@ -61,6 +61,17 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             meshes3d = service.solve_meshes3d_only(path, filename=filename)
             return {"meshes3d": meshes3d}, None
 
+        try:
+            sheet_width = int(float(request.form["sheetWidth"]))
+            sheet_height = int(float(request.form["sheetHeight"]))
+            if sheet_width <= 0 or sheet_height <= 0:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            return None, (
+                jsonify({"error": "Missing or invalid sheetWidth/sheetHeight"}),
+                400,
+            )
+
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         (
@@ -73,7 +84,13 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             unassigned_dxf_b64,
             unassigned_text,
             unassigned_text_pt,
-        ) = service.solve_summon2d_with_meshes3d(path, filename=filename, run_nesting=True)
+        ) = service.solve_summon2d_with_meshes3d(
+            path,
+            filename=filename,
+            run_nesting=True,
+            sheet_width=sheet_width,
+            sheet_height=sheet_height,
+        )
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
         merge_summoned_layer_dxfs(layer_b64, summoned_path)
