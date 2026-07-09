@@ -83,13 +83,17 @@ def normalize_summoned_layers_for_export(path: str) -> None:
 
 
 def apply_nesting_layer_colors(doc) -> None:
-    """Set nesting layer RGB colors; entities on those layers use BYLAYER color."""
-    from layer_scheme import NESTING_LAYER_RGB
+    """Set nesting layer RGB + ACI colors; entities on those layers use BYLAYER color."""
+    from layer_scheme import NESTING_LAYER_ACI, NESTING_LAYER_RGB
 
     for layer_name, rgb in NESTING_LAYER_RGB.items():
         if layer_name not in doc.layers:
             continue
-        doc.layers.get(layer_name).rgb = rgb
+        layer = doc.layers.get(layer_name)
+        layer.rgb = rgb
+        aci = NESTING_LAYER_ACI.get(layer_name)
+        if aci is not None:
+            layer.dxf.color = aci
 
     for entity in doc.modelspace():
         if entity.dxf.layer in NESTING_LAYER_RGB:

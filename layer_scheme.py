@@ -17,4 +17,12 @@ NESTING_LAYER_RGB = {
     LAYER_TEXT: (0x18, 0x85, 0x00),
 }
 
+# ACI fallback for BYLAYER entities (dxf-vuer resolves layer colorIndex, not RGB).
+NESTING_LAYER_ACI = {
+    LAYER_OUTSIDE: 1,
+    LAYER_INSIDE: 5,
+    LAYER_BORES: 30,
+    LAYER_TEXT: 3,
+}
+
 SKIP_LAYER_RE = re.compile(r"defpoints|bemassung", re.IGNORECASE)
