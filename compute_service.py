@@ -259,6 +259,9 @@ class ComputeService:
 
     @staticmethod
     def _point_dict_from_parsed(parsed: Any) -> dict[str, Any] | None:
+        if isinstance(parsed, list) and len(parsed) >= 2:
+            z = parsed[2] if len(parsed) > 2 else 0.0
+            return {"x": float(parsed[0]), "y": float(parsed[1]), "z": float(z or 0.0)}
         if not isinstance(parsed, dict):
             return None
         if "archive3dm" in parsed and "data" in parsed:
