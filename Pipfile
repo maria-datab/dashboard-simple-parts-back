@@ -8,12 +8,15 @@ ezdxf = ">=1.3"
 flask = "*"
 anthropic = "*"
 python-dotenv = "*"
+pytest = "*"
 
 [dev-packages]
+pytest = "*"
 
 [scripts]
 serve = "python app.py"
 serialize-dxf = "python dxf_serializer.py"
+test = "pytest"
 
 [requires]
 python_version = "3.14"

@@ -74,6 +74,14 @@ def _include_in_boundary_join(entity):
     return dxftype == "LINE"
 
 
+def _include_in_export_join(entity):
+    """All joinable curves on non-skip layers (unassigned DXF export)."""
+    if entity.dxftype() not in CURVE_TYPES:
+        return False
+    layer = entity.dxf.layer or "0"
+    return not _should_skip_join_layer(layer)
+
+
 def _entity_native_closed(entity):
     dxftype = entity.dxftype()
     if dxftype in ("CIRCLE", "ELLIPSE"):
@@ -85,7 +93,7 @@ def _entity_native_closed(entity):
     return False
 
 
-def _collect_edges(msp, flatten_fn, tolerance):
+def _collect_edges(msp, flatten_fn, tolerance, include_fn=_include_in_boundary_join):
     edges = []
     node_map = {}
 
@@ -93,7 +101,7 @@ def _collect_edges(msp, flatten_fn, tolerance):
         if entity.dxftype() not in CURVE_TYPES:
             continue
         layer = entity.dxf.layer or "0"
-        if not _include_in_boundary_join(entity):
+        if not include_fn(entity):
             continue
 
         pts = flatten_fn(entity, tolerance)
@@ -164,7 +172,7 @@ def _merge_chain_pts(chain_indices, edges, tolerance):
     return merged
 
 
-def _build_chains(edges, node_map, tolerance):
+def _walk_chains(edges, node_map):
     used = set()
     chains = []
 
@@ -193,42 +201,62 @@ def _build_chains(edges, node_map, tolerance):
 
         chains.append(chain)
 
-    closed = []
-    for chain in chains:
-        pts = _merge_chain_pts(chain, edges, tolerance)
+    return chains
+
+
+def _chain_members(chain, edges):
+    members = []
+    seen_handles = set()
+    for idx in chain:
+        edge = edges[idx]
+        if edge["handle"] in seen_handles:
+            continue
+        seen_handles.add(edge["handle"])
+        members.append({
+            "handle": edge["handle"],
+            "layer": edge["layer"],
+            "entity_type": edge["entity_type"],
+        })
+    return members
+
+
+def _finalize_chain(chain, edges, tolerance, *, closed_only):
+    pts = _merge_chain_pts(chain, edges, tolerance)
+    if len(pts) < 2:
+        return None
+
+    is_closed = _points_close(pts[0], pts[-1], tolerance)
+    if not is_closed and len(chain) == 1 and edges[chain[0]]["native_closed"]:
+        is_closed = True
+
+    if closed_only:
+        if not is_closed or len(pts) < 3:
+            return None
+        if not _points_close(pts[0], pts[-1], tolerance):
+            pts = pts + [pts[0]]
+    elif is_closed:
         if len(pts) < 3:
-            continue
-
-        is_closed = _points_close(pts[0], pts[-1], tolerance)
-        if not is_closed and len(chain) == 1 and edges[chain[0]]["native_closed"]:
-            is_closed = True
-
-        if not is_closed:
-            continue
-
+            return None
         if not _points_close(pts[0], pts[-1], tolerance):
             pts = pts + [pts[0]]
 
-        members = []
-        seen_handles = set()
-        for idx in chain:
-            edge = edges[idx]
-            if edge["handle"] in seen_handles:
-                continue
-            seen_handles.add(edge["handle"])
-            members.append({
-                "handle": edge["handle"],
-                "layer": edge["layer"],
-                "entity_type": edge["entity_type"],
-            })
+    members = _chain_members(chain, edges)
+    return {
+        "member_indices": chain,
+        "pts": pts,
+        "members": members,
+        "is_closed": is_closed,
+        "is_composite": len(members) > 1,
+    }
 
-        closed.append({
-            "member_indices": chain,
-            "pts": pts,
-            "members": members,
-        })
 
-    return closed
+def _build_chains(edges, node_map, tolerance, *, closed_only=True):
+    result = []
+    for chain in _walk_chains(edges, node_map):
+        item = _finalize_chain(chain, edges, tolerance, closed_only=closed_only)
+        if item:
+            result.append(item)
+    return result
 
 
 def _majority_layer(members, edges_by_handle):
@@ -399,6 +427,156 @@ def find_boundaries(doc, tolerance=0.01):
         })
 
     return _dedupe_boundaries(raw)
+
+
+def find_join_chains(doc, tolerance=0.01):
+    """
+    Find endpoint-connected curve chains for DXF export join (open and closed).
+    Returns (chains, edges_by_handle).
+    """
+    from curve_geometry import flatten_entity_xy as _flatten_entity_xy
+
+    msp = doc.modelspace()
+    edges, node_map = _collect_edges(
+        msp,
+        _flatten_entity_xy,
+        tolerance,
+        include_fn=_include_in_export_join,
+    )
+    chains = _build_chains(edges, node_map, tolerance, closed_only=False)
+
+    edges_by_handle = {}
+    for edge in edges:
+        edges_by_handle.setdefault(edge["handle"], []).append(edge)
+
+    for chain in chains:
+        chain["member_handles"] = [m["handle"] for m in chain["members"]]
+
+    return chains, edges_by_handle
+
+
+def _extract_entity_xdata(source):
+    try:
+        xdata = source.xdata
+    except AttributeError:
+        return []
+    if not xdata:
+        return []
+
+    data = getattr(xdata, "data", None)
+    if not data:
+        return []
+
+    payload = []
+    for app_name in data:
+        try:
+            tags = source.get_xdata(app_name)
+            payload.append((app_name, [(tag.code, tag.value) for tag in tags]))
+        except (AttributeError, KeyError, ValueError):
+            continue
+    return payload
+
+
+def _apply_entity_xdata(target, xdata_payload):
+    for app_name, tags in xdata_payload:
+        try:
+            target.set_xdata(app_name, tags)
+        except (AttributeError, KeyError, ValueError):
+            continue
+
+
+def _copy_entity_xdata(source, target):
+    _apply_entity_xdata(target, _extract_entity_xdata(source))
+
+
+def apply_curve_join_to_document(doc, tolerance=0.01) -> int:
+    """
+    Join composite endpoint-connected curve chains in-place (Rhino Join behavior).
+    Returns the number of joined groups written.
+    """
+    from curve_geometry import read_curve_metadata
+
+    chains, edges_by_handle = find_join_chains(doc, tolerance)
+    composites = [chain for chain in chains if chain["is_composite"]]
+    if not composites:
+        return 0
+
+    msp = doc.modelspace()
+    entity_by_handle = {}
+    for entity in msp:
+        if entity.dxftype() in CURVE_TYPES:
+            entity_by_handle[str(entity.dxf.handle)] = entity
+
+    replacements = []
+    to_delete = []
+
+    for chain in composites:
+        member_handles = chain["member_handles"]
+        sources = [
+            entity_by_handle[handle]
+            for handle in member_handles
+            if handle in entity_by_handle
+        ]
+        if not sources:
+            continue
+
+        layer = _majority_layer(chain["members"], edges_by_handle) or "0"
+        pts_2d = [(float(x), float(y)) for x, y in chain["pts"]]
+        is_closed = chain["is_closed"]
+        if is_closed and len(pts_2d) > 1 and _points_close(pts_2d[0], pts_2d[-1], tolerance):
+            pts_2d = pts_2d[:-1]
+        if len(pts_2d) < 2:
+            continue
+
+        xdata_source = None
+        for handle in member_handles:
+            entity = entity_by_handle.get(handle)
+            if entity and read_curve_metadata(entity):
+                xdata_source = entity
+                break
+        if xdata_source is None:
+            xdata_source = sources[0]
+
+        style_source = sources[0]
+        color = getattr(style_source.dxf, "color", None)
+        linetype = getattr(style_source.dxf, "linetype", None)
+        xdata_payload = _extract_entity_xdata(xdata_source)
+        replacements.append({
+            "points": pts_2d,
+            "layer": layer,
+            "closed": is_closed,
+            "xdata_payload": xdata_payload,
+            "color": color,
+            "linetype": linetype,
+        })
+        to_delete.extend(sources)
+
+    if not replacements:
+        return 0
+
+    for entity in to_delete:
+        msp.delete_entity(entity)
+
+    joined = 0
+    for item in replacements:
+        if item["layer"] not in doc.layers:
+            doc.layers.add(item["layer"])
+
+        attribs = {"layer": item["layer"]}
+        color = item["color"]
+        if color not in (None, 256):
+            attribs["color"] = color
+        linetype = item["linetype"]
+        if linetype:
+            attribs["linetype"] = linetype
+
+        poly = msp.add_lwpolyline(item["points"], format="xy", dxfattribs=attribs)
+        if item["closed"]:
+            poly.closed = True
+        _apply_entity_xdata(poly, item["xdata_payload"])
+        joined += 1
+
+    return joined
 
 
 def boundaries_for_api(doc, tolerance=0.01, raw=None):
