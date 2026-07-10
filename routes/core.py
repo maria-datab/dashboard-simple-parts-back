@@ -126,11 +126,12 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         try:
             sheet_width = int(float(request.form["sheetWidth"]))
             sheet_height = int(float(request.form["sheetHeight"]))
-            if sheet_width <= 0 or sheet_height <= 0:
+            sheet_thickness = int(float(request.form["sheetThickness"]))
+            if sheet_width <= 0 or sheet_height <= 0 or sheet_thickness <= 0:
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             return None, (
-                jsonify({"error": "Missing or invalid sheetWidth/sheetHeight"}),
+                jsonify({"error": "Missing or invalid sheetWidth/sheetHeight/sheetThickness"}),
                 400,
             )
 
@@ -152,6 +153,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             run_nesting=True,
             sheet_width=sheet_width,
             sheet_height=sheet_height,
+            sheet_thickness=sheet_thickness,
         )
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]

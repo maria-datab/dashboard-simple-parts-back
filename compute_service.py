@@ -49,6 +49,7 @@ class ComputeService:
         run_nesting: bool = True,
         sheet_width: int | None = None,
         sheet_height: int | None = None,
+        sheet_thickness: int | None = None,
     ) -> tuple[
         list[dict[str, str]],
         list[dict[str, Any]] | None,
@@ -67,6 +68,7 @@ class ComputeService:
             run_nesting=run_nesting,
             sheet_width=sheet_width,
             sheet_height=sheet_height,
+            sheet_thickness=sheet_thickness,
         )
         return (
             self._extract_layer_outputs_by_branch(response_data),
@@ -139,6 +141,7 @@ class ComputeService:
         run_nesting: bool = True,
         sheet_width: int | None = None,
         sheet_height: int | None = None,
+        sheet_thickness: int | None = None,
     ) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
@@ -181,6 +184,14 @@ class ComputeService:
                         "InnerTree": {
                             GH_SCALAR_PATH: [
                                 {"type": "System.Int32", "data": int(sheet_height)}
+                            ]
+                        },
+                    },
+                    {
+                        "ParamName": "SheetThickness",
+                        "InnerTree": {
+                            GH_SCALAR_PATH: [
+                                {"type": "System.Int32", "data": int(sheet_thickness)}
                             ]
                         },
                     },
