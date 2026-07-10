@@ -24,20 +24,27 @@ def _append_branch_layers_to_doc(doc, msp, layer_b64: dict[str, str]) -> None:
     import ezdxf
 
     from layer_scheme import (
+        GH_OUTPUT_SHEETS,
         LAYER_BORES,
         LAYER_INSIDE,
         LAYER_OUTSIDE,
-        LAYER_SHEETS,
+        LAYER_PLATE,
         LAYER_TEXT,
     )
 
-    layer_order = (LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BORES, LAYER_TEXT, LAYER_SHEETS)
-    for layer_name in layer_order:
-        payload = layer_b64.get(layer_name, "")
+    layer_order = (
+        (LAYER_OUTSIDE, LAYER_OUTSIDE),
+        (LAYER_INSIDE, LAYER_INSIDE),
+        (LAYER_BORES, LAYER_BORES),
+        (LAYER_TEXT, LAYER_TEXT),
+        (GH_OUTPUT_SHEETS, LAYER_PLATE),
+    )
+    for gh_key, dxf_layer in layer_order:
+        payload = layer_b64.get(gh_key, "")
         if not str(payload).strip():
             continue
-        if layer_name not in doc.layers:
-            doc.layers.add(layer_name)
+        if dxf_layer not in doc.layers:
+            doc.layers.add(dxf_layer)
         fd, temp_path = tempfile.mkstemp(suffix=".dxf")
         try:
             os.write(fd, base64.b64decode(payload))
@@ -51,7 +58,7 @@ def _append_branch_layers_to_doc(doc, msp, layer_b64: dict[str, str]) -> None:
                 os.unlink(temp_path)
         for entity in src.modelspace():
             copied = entity.copy()
-            copied.dxf.layer = layer_name
+            copied.dxf.layer = dxf_layer
             msp.add_entity(copied)
 
 
@@ -83,9 +90,9 @@ def normalize_summoned_layers_for_export(path: str) -> None:
     """Remap GH flat-output curve layers so boundary_detection admits them."""
     import ezdxf
     from boundary_detection import CURVE_TYPES
-    from layer_scheme import ADMITTED_LAYERS, LAYER_SHEETS, LAYER_TEXT, SKIP_LAYER_RE
+    from layer_scheme import ADMITTED_LAYERS, LAYER_PLATE, LAYER_TEXT, SKIP_LAYER_RE
 
-    preserved_layers = ADMITTED_LAYERS | {LAYER_TEXT, LAYER_SHEETS}
+    preserved_layers = ADMITTED_LAYERS | {LAYER_TEXT, LAYER_PLATE}
 
     doc = ezdxf.readfile(path)
     changed = False

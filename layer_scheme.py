@@ -6,7 +6,13 @@ LAYER_OUTSIDE = "Outside"
 LAYER_INSIDE = "Inside"
 LAYER_BORES = "Bores"
 LAYER_TEXT = "Text"
-LAYER_SHEETS = "Sheets"
+GH_OUTPUT_SHEETS = "Sheets"
+LAYER_PLATE = "PLATE"
+
+DXF_LAYER_BY_GH_OUTPUT = {
+    GH_OUTPUT_SHEETS: LAYER_PLATE,
+}
+
 ADMITTED_LAYERS = frozenset({LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BORES})
 
 # Match frontend --color-part-* in styles.css / NESTING_LAYER_COLOR preview.
