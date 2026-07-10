@@ -202,11 +202,14 @@ def write_unassigned_dxf(
     texts: list[str] | None = None,
     text_points: list[dict] | None = None,
 ) -> bool:
-    """Decode GH UnassignedDXF geometry and append paired label TEXT entities."""
+    """Decode GH UnassignedDXF geometry, join connected curves, append labels."""
+    from boundary_detection import apply_curve_join_to_document
+
     doc = _decode_base64_dxf(b64_geometry)
     if doc is None:
         return False
 
+    apply_curve_join_to_document(doc)
     _append_text_labels(doc, texts, text_points)
     doc.saveas(output_path)
     return True
