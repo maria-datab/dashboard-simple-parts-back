@@ -2,6 +2,7 @@ import json
 import os
 import re
 import tempfile
+import zipfile
 from io import BytesIO, StringIO
 from pathlib import Path
 from uuid import uuid4
@@ -17,6 +18,7 @@ from dxf_serializer import (
     apply_nesting_layer_colors_to_path,
     exclude_layers,
     merge_summoned_layer_dxfs,
+    merge_summoned_layer_dxfs_multi,
     normalize_summoned_layers_for_export,
     write_unassigned_dxf,
 )
@@ -36,6 +38,44 @@ def _resolve_download_name(requested: str | None, default: str) -> str:
     if not name.lower().endswith(".dxf"):
         name = f"{name}.dxf"
     return name
+
+
+def _resolve_zip_download_name(requested: str | None, default: str) -> str:
+    name = os.path.basename(requested or "").strip()
+    name = _UNSAFE_FILENAME_CHARS.sub("-", name)
+    if not name:
+        return default
+    for ext in (".zip", ".dxf"):
+        if name.lower().endswith(ext):
+            name = name[: -len(ext)]
+            break
+    return f"{name}.zip"
+
+
+def _branch_dxf_entry_name(zip_download_name: str, index: int) -> str:
+    base = zip_download_name
+    if base.lower().endswith(".zip"):
+        base = base[:-4]
+    return f"{base}_{index}.dxf"
+
+
+def _list_branch_dxf_paths(job_id: str) -> list[str]:
+    branches_dir = os.path.join(JOBS_DIR, job_id, "output", "branches")
+    if os.path.isdir(branches_dir):
+        paths: list[tuple[int, str]] = []
+        for name in os.listdir(branches_dir):
+            if not name.endswith(".dxf"):
+                continue
+            stem = name[:-4]
+            if stem.isdigit():
+                paths.append((int(stem), os.path.join(branches_dir, name)))
+        if paths:
+            return [path for _, path in sorted(paths)]
+
+    result_path = os.path.join(JOBS_DIR, job_id, "output", "result.dxf")
+    if os.path.isfile(result_path):
+        return [result_path]
+    return []
 
 
 @bp.post("/api/chat")
@@ -97,7 +137,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         (
-            layer_b64,
+            layer_branches,
             assigned_meshes3d,
             input_text,
             input_text_pt,
@@ -115,18 +155,20 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         )
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
-        merge_summoned_layer_dxfs(layer_b64, summoned_path)
+        merge_summoned_layer_dxfs_multi(layer_branches, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
         apply_nesting_layer_colors_to_path(summoned_path)
         geometry_data = read_embedded_geometry(summoned_path)
         dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
+        first_branch = layer_branches[0] if layer_branches else {}
         routing = {
             name: {
-                "hasData": bool(str(layer_b64.get(name, "")).strip()),
-                "dataLength": len(layer_b64.get(name, "")),
+                "hasData": bool(str(first_branch.get(name, "")).strip()),
+                "dataLength": len(first_branch.get(name, "")),
             }
             for name in config.SUMMON_LAYER_OUTPUTS
         }
+        routing["branchCount"] = len(layer_branches)
         assigned_meshes3d_json = (
             json.dumps(assigned_meshes3d, separators=(",", ":")) if assigned_meshes3d else ""
         )
@@ -169,9 +211,15 @@ def _solve_hops(upload, *, run_nesting: bool = True):
 
         job_dir = os.path.join(JOBS_DIR, job_id)
         output_dir = os.path.join(job_dir, "output")
-        os.makedirs(output_dir, exist_ok=True)
+        branches_dir = os.path.join(output_dir, "branches")
+        os.makedirs(branches_dir, exist_ok=True)
         Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
         Path(os.path.join(output_dir, "result.dxf")).write_text(dxf_text, encoding="utf-8")
+        for index, branch_layers in enumerate(layer_branches):
+            branch_path = os.path.join(branches_dir, f"{index}.dxf")
+            merge_summoned_layer_dxfs(branch_layers, branch_path)
+            normalize_summoned_layers_for_export(branch_path)
+            apply_nesting_layer_colors_to_path(branch_path)
         unassigned_dxf_path = os.path.join(output_dir, "unassigned.dxf")
         has_unassigned_dxf = write_unassigned_dxf(
             unassigned_dxf_b64 or "",
@@ -228,28 +276,30 @@ def hops_solve():
 
 @bp.get("/api/jobs/<job_id>/download")
 def download_job(job_id):
-    result_path = os.path.join(JOBS_DIR, job_id, "output", "result.dxf")
-    if not os.path.isfile(result_path):
+    branch_paths = _list_branch_dxf_paths(job_id)
+    if not branch_paths:
         return jsonify({"error": "Job not found"}), 404
 
-    download_name = _resolve_download_name(request.args.get("filename"), "result.dxf")
+    download_name = _resolve_zip_download_name(request.args.get("filename"), "nesting.zip")
     exclude = {x for x in request.args.get("excludeLayers", "").split(",") if x}
-    if not exclude:
-        return send_file(
-            result_path,
-            mimetype="application/dxf",
-            as_attachment=True,
-            download_name=download_name,
-        )
 
-    doc = ezdxf.readfile(result_path)
-    exclude_layers(doc, exclude)
-    apply_nesting_layer_colors(doc)
-    stream = StringIO()
-    doc.write(stream)
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index, branch_path in enumerate(branch_paths):
+            entry_name = _branch_dxf_entry_name(download_name, index)
+            if exclude:
+                doc = ezdxf.readfile(branch_path)
+                exclude_layers(doc, exclude)
+                apply_nesting_layer_colors(doc)
+                stream = StringIO()
+                doc.write(stream)
+                archive.writestr(entry_name, stream.getvalue().encode("utf-8"))
+            else:
+                archive.write(branch_path, arcname=entry_name)
+    buffer.seek(0)
     return send_file(
-        BytesIO(stream.getvalue().encode("utf-8")),
-        mimetype="application/dxf",
+        buffer,
+        mimetype="application/zip",
         as_attachment=True,
         download_name=download_name,
     )

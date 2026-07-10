@@ -50,7 +50,7 @@ class ComputeService:
         sheet_width: int | None = None,
         sheet_height: int | None = None,
     ) -> tuple[
-        dict[str, str],
+        list[dict[str, str]],
         list[dict[str, Any]] | None,
         list[str] | None,
         list[dict[str, Any]] | None,
@@ -69,7 +69,7 @@ class ComputeService:
             sheet_height=sheet_height,
         )
         return (
-            self._extract_layer_outputs(response_data),
+            self._extract_layer_outputs_by_branch(response_data),
             self._extract_meshes_3d(
                 response_data, param_name=config.SUMMON_ASSIGNED_BREPS_OUTPUT
             ),
@@ -204,19 +204,63 @@ class ComputeService:
         return output_path
 
     def _extract_layer_outputs(self, payload: dict[str, Any]) -> dict[str, str]:
-        layer_b64: dict[str, str] = {}
-        for param_name in config.SUMMON_LAYER_OUTPUTS:
-            text = self._try_extract_output_text(payload, param_name)
-            if text:
-                layer_b64[param_name] = text
-        if not layer_b64:
+        branches = self._extract_layer_outputs_by_branch(payload)
+        return branches[0]
+
+    def _extract_layer_outputs_by_branch(
+        self, payload: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        paths = self._collect_sorted_branch_paths(payload)
+        branches: list[dict[str, str]] = []
+        for path in paths:
+            branch_layers: dict[str, str] = {}
+            for param_name in config.SUMMON_LAYER_OUTPUTS:
+                text = self._extract_text_at_path_static(payload, param_name, path)
+                if text:
+                    branch_layers[param_name] = text
+            if branch_layers:
+                branches.append(branch_layers)
+        if not branches:
             names = ", ".join(config.SUMMON_LAYER_OUTPUTS)
             detail = self._summarize_gh_messages(payload)
             msg = f"Compute returned no data for any layer output ({names})"
             if detail:
                 msg = f"{msg}. {detail}"
             raise ComputeServiceError(msg)
-        return layer_b64
+        return branches
+
+    @staticmethod
+    def _collect_sorted_branch_paths(payload: dict[str, Any]) -> list[str]:
+        paths: set[str] = set()
+        for param_name in config.SUMMON_LAYER_OUTPUTS:
+            for output in payload.get("values") or payload.get("Values") or []:
+                if output.get("ParamName") != param_name:
+                    continue
+                inner_tree = output.get("InnerTree") or {}
+                paths.update(inner_tree.keys())
+        return sorted(paths)
+
+    @staticmethod
+    def _extract_text_at_path_static(
+        payload: dict[str, Any], param_name: str, path: str
+    ) -> str | None:
+        for output in payload.get("values") or payload.get("Values") or []:
+            if output.get("ParamName") != param_name:
+                continue
+            inner_tree = output.get("InnerTree") or {}
+            branch = inner_tree.get(path)
+            if not isinstance(branch, list):
+                return None
+            for leaf in branch:
+                if not isinstance(leaf, dict):
+                    continue
+                data = leaf.get("data")
+                if data is None:
+                    continue
+                value = ComputeService._strip_wrapping_quotes(str(data)).strip()
+                if value:
+                    return value
+        return None
 
     def _extract_meshes_3d(
         self,
