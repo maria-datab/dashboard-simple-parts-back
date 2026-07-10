@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import tempfile
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -23,6 +24,18 @@ from llm_chat import parse_chat_intent
 from routes._paths import JOBS_DIR
 
 bp = Blueprint("core", __name__)
+
+_UNSAFE_FILENAME_CHARS = re.compile(r'[\\/:*?"<>|]')
+
+
+def _resolve_download_name(requested: str | None, default: str) -> str:
+    name = os.path.basename(requested or "").strip()
+    name = _UNSAFE_FILENAME_CHARS.sub("-", name)
+    if not name:
+        return default
+    if not name.lower().endswith(".dxf"):
+        name = f"{name}.dxf"
+    return name
 
 
 @bp.post("/api/chat")
@@ -219,13 +232,14 @@ def download_job(job_id):
     if not os.path.isfile(result_path):
         return jsonify({"error": "Job not found"}), 404
 
+    download_name = _resolve_download_name(request.args.get("filename"), "result.dxf")
     exclude = {x for x in request.args.get("excludeLayers", "").split(",") if x}
     if not exclude:
         return send_file(
             result_path,
             mimetype="application/dxf",
             as_attachment=True,
-            download_name="result.dxf",
+            download_name=download_name,
         )
 
     doc = ezdxf.readfile(result_path)
@@ -237,7 +251,7 @@ def download_job(job_id):
         BytesIO(stream.getvalue().encode("utf-8")),
         mimetype="application/dxf",
         as_attachment=True,
-        download_name="result.dxf",
+        download_name=download_name,
     )
 
 
@@ -247,9 +261,10 @@ def download_unassigned_job(job_id):
     if not os.path.isfile(unassigned_path):
         return jsonify({"error": "Unassigned DXF not found"}), 404
 
+    download_name = _resolve_download_name(request.args.get("filename"), "unassigned.dxf")
     return send_file(
         unassigned_path,
         mimetype="application/dxf",
         as_attachment=True,
-        download_name="unassigned.dxf",
+        download_name=download_name,
     )
