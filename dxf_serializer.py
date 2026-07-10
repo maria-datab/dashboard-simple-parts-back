@@ -16,8 +16,8 @@ def decode_base64_dxf_text(b64_text: str) -> str:
     return base64.b64decode(payload).decode("utf-8", errors="replace")
 
 
-def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> None:
-    """Decode per-layer base64 DXF strings and write one multi-layer flat DXF."""
+def _append_branch_layers_to_doc(doc, msp, layer_b64: dict[str, str]) -> None:
+    """Decode one branch's per-layer base64 DXFs and append entities to doc."""
     import os
     import tempfile
 
@@ -32,9 +32,6 @@ def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> No
     )
 
     layer_order = (LAYER_OUTSIDE, LAYER_INSIDE, LAYER_BORES, LAYER_TEXT, LAYER_SHEETS)
-    doc = ezdxf.new("R2010")
-    msp = doc.modelspace()
-
     for layer_name in layer_order:
         payload = layer_b64.get(layer_name, "")
         if not str(payload).strip():
@@ -57,6 +54,28 @@ def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> No
             copied.dxf.layer = layer_name
             msp.add_entity(copied)
 
+
+def merge_summoned_layer_dxfs(layer_b64: dict[str, str], output_path: str) -> None:
+    """Decode per-layer base64 DXF strings and write one multi-layer flat DXF."""
+    import ezdxf
+
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    _append_branch_layers_to_doc(doc, msp, layer_b64)
+    doc.saveas(output_path)
+
+
+def merge_summoned_layer_dxfs_multi(
+    branches: list[dict[str, str]],
+    output_path: str,
+) -> None:
+    """Merge every data-tree branch into one multi-layer flat DXF."""
+    import ezdxf
+
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    for branch_layers in branches:
+        _append_branch_layers_to_doc(doc, msp, branch_layers)
     doc.saveas(output_path)
 
 
