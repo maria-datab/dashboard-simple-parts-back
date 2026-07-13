@@ -60,8 +60,9 @@ class ComputeService:
         str | None,
         list[str] | None,
         list[dict[str, Any]] | None,
+        str | None,
     ]:
-        """Run summon2d once; return layers, meshes, input/unassigned text, and unassigned DXF."""
+        """Run summon2d once; return layers, meshes, input/unassigned text, unassigned DXF, and nesting CSV."""
         response_data = self._solve_summon2d_response(
             file_path,
             filename=filename,
@@ -93,6 +94,9 @@ class ComputeService:
             ),
             self._extract_point_leaves(
                 response_data, config.SUMMON_UNASSIGNED_TEXT_PT_OUTPUT
+            ),
+            self._try_extract_unquoted_output_text_static(
+                response_data, config.SUMMON_NESTING_CSV_OUTPUT
             ),
         )
 
@@ -577,6 +581,15 @@ class ComputeService:
     def _try_extract_output_text_static(payload: dict[str, Any], param_name: str) -> str | None:
         texts = ComputeService._extract_all_output_texts_static(payload, param_name)
         return texts[0] if texts else None
+
+    @staticmethod
+    def _try_extract_unquoted_output_text_static(
+        payload: dict[str, Any], param_name: str
+    ) -> str | None:
+        text = ComputeService._try_extract_output_text_static(payload, param_name)
+        if text is None:
+            return None
+        return ComputeService._strip_wrapping_quotes(text)
 
     def _compute_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")

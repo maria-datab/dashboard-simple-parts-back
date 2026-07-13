@@ -64,6 +64,13 @@ def _pdf_entry_name(zip_download_name: str) -> str:
     return f"{base}.pdf"
 
 
+def _csv_entry_name(zip_download_name: str) -> str:
+    base = zip_download_name
+    if base.lower().endswith(".zip"):
+        base = base[:-4]
+    return f"{base}.csv"
+
+
 def _list_branch_dxf_paths(job_id: str) -> list[str]:
     branches_dir = os.path.join(JOBS_DIR, job_id, "output", "branches")
     if os.path.isdir(branches_dir):
@@ -152,6 +159,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             unassigned_dxf_b64,
             unassigned_text,
             unassigned_text_pt,
+            nesting_csv,
         ) = service.solve_summon2d_with_meshes3d(
             path,
             filename=filename,
@@ -215,6 +223,10 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "hasData": bool(unassigned_text_pt),
             "dataLength": len(unassigned_text_pt or []),
         }
+        routing[config.SUMMON_NESTING_CSV_OUTPUT] = {
+            "hasData": bool(str(nesting_csv or "").strip()),
+            "dataLength": len(nesting_csv or ""),
+        }
 
         job_dir = os.path.join(JOBS_DIR, job_id)
         output_dir = os.path.join(job_dir, "output")
@@ -234,6 +246,10 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             texts=unassigned_text,
             text_points=unassigned_text_pt,
         )
+        if nesting_csv is not None:
+            Path(os.path.join(output_dir, "nesting.csv")).write_text(
+                nesting_csv, encoding="utf-8"
+            )
 
         return {
             "jobId": job_id,
@@ -307,6 +323,13 @@ def download_job(job_id):
         except Exception as exc:
             return jsonify({"error": f"PDF generation failed: {exc}"}), 500
         archive.writestr(_pdf_entry_name(download_name), pdf_bytes)
+
+        nesting_csv_path = os.path.join(JOBS_DIR, job_id, "output", "nesting.csv")
+        if os.path.isfile(nesting_csv_path):
+            archive.writestr(
+                _csv_entry_name(download_name),
+                Path(nesting_csv_path).read_bytes(),
+            )
     buffer.seek(0)
     return send_file(
         buffer,
