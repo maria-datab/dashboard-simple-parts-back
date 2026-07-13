@@ -9,6 +9,7 @@ flask = "*"
 anthropic = "*"
 python-dotenv = "*"
 pytest = "*"
+matplotlib = "*"
 
 [dev-packages]
 pytest = "*"
