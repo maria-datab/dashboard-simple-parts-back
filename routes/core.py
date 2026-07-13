@@ -10,18 +10,16 @@ from uuid import uuid4
 from flask import Blueprint, jsonify, request, send_file
 
 import config
-import ezdxf
 from boundary_detection import read_embedded_geometry
 from compute_service import ComputeServiceError, create_service
 from dxf_serializer import (
-    apply_nesting_layer_colors,
     apply_nesting_layer_colors_to_path,
-    exclude_layers,
     merge_summoned_layer_dxfs,
     merge_summoned_layer_dxfs_multi,
     normalize_summoned_layers_for_export,
     write_unassigned_dxf,
 )
+from dxf_to_pdf import load_branch_doc, render_branch_dxfs_to_pdf
 from llm_chat import parse_chat_intent
 from routes._paths import JOBS_DIR
 
@@ -57,6 +55,13 @@ def _branch_dxf_entry_name(zip_download_name: str, index: int) -> str:
     if base.lower().endswith(".zip"):
         base = base[:-4]
     return f"{base}_{index}.dxf"
+
+
+def _pdf_entry_name(zip_download_name: str) -> str:
+    base = zip_download_name
+    if base.lower().endswith(".zip"):
+        base = base[:-4]
+    return f"{base}.pdf"
 
 
 def _list_branch_dxf_paths(job_id: str) -> list[str]:
@@ -290,14 +295,18 @@ def download_job(job_id):
         for index, branch_path in enumerate(branch_paths):
             entry_name = _branch_dxf_entry_name(download_name, index)
             if exclude:
-                doc = ezdxf.readfile(branch_path)
-                exclude_layers(doc, exclude)
-                apply_nesting_layer_colors(doc)
+                doc = load_branch_doc(branch_path, exclude)
                 stream = StringIO()
                 doc.write(stream)
                 archive.writestr(entry_name, stream.getvalue().encode("utf-8"))
             else:
                 archive.write(branch_path, arcname=entry_name)
+
+        try:
+            pdf_bytes = render_branch_dxfs_to_pdf(branch_paths, exclude_layers=exclude)
+        except Exception as exc:
+            return jsonify({"error": f"PDF generation failed: {exc}"}), 500
+        archive.writestr(_pdf_entry_name(download_name), pdf_bytes)
     buffer.seek(0)
     return send_file(
         buffer,

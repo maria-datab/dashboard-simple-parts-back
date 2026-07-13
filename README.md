@@ -29,7 +29,7 @@ app.py (Flask)
   ├── POST /api/chat     → llm.parse_chat_intent()
   ├── POST /api/process  → save job → llm.parse_material() (optional) → main.run()
   ├── GET  /api/jobs/<id>/files/<name>  → single output file
-  └── GET  /api/jobs/<id>/download      → ZIP of all outputs
+  └── GET  /api/jobs/<id>/download      → nesting ZIP (per-sheet DXFs + merged PDF)
 
 main.py
   ├── read_dxf()        → ezdxf: closed boundaries + XData metadata
