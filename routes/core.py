@@ -17,6 +17,7 @@ from dxf_serializer import (
     merge_summoned_layer_dxfs,
     merge_summoned_layer_dxfs_multi,
     normalize_summoned_layers_for_export,
+    write_dxf_bytes,
     write_unassigned_dxf,
 )
 from dxf_to_pdf import load_branch_doc, render_branch_dxfs_to_pdf
@@ -132,6 +133,35 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             preview = service.solve_preview_only(
                 path, filename=filename, geometry_mode=geometry_mode
             )
+            preview_dxf_bytes = preview.pop("previewDxfBytes", None)
+            preview_dxf_raw_bytes = preview.pop("previewDxfRawBytes", None)
+            normalize_stats = preview.pop("previewNormalizeStats", None)
+            preview_dxf_text = preview.get("previewDxfText")
+            if preview_dxf_bytes or preview_dxf_text:
+                preview_job_id = str(uuid4())
+                preview_dir = os.path.join(JOBS_DIR, preview_job_id, "output")
+                os.makedirs(preview_dir, exist_ok=True)
+                preview_path = os.path.join(preview_dir, "preview.dxf")
+                raw_path = os.path.join(preview_dir, "preview-raw.dxf")
+                raw_payload = preview_dxf_raw_bytes or preview_dxf_bytes or preview_dxf_text.encode(
+                    "utf-8", errors="replace"
+                )
+                write_dxf_bytes(raw_path, raw_payload)
+                normalized_payload = preview_dxf_bytes or preview_dxf_text.encode(
+                    "utf-8", errors="replace"
+                )
+                write_dxf_bytes(preview_path, normalized_payload)
+                clean_stats = normalize_stats or {
+                    "rawSize": len(raw_payload),
+                    "cleanSize": len(normalized_payload),
+                    "entityCount": None,
+                }
+                preview["previewJobId"] = preview_job_id
+                preview["previewDxfSize"] = clean_stats.get("cleanSize", len(normalized_payload))
+                preview["previewDxfRawSize"] = clean_stats.get("rawSize", len(raw_payload))
+                preview["previewEntityCount"] = clean_stats.get("entityCount")
+                preview["previewJoinedCount"] = clean_stats.get("joinedCount")
+                preview["previewJoinTolerance"] = clean_stats.get("joinTolerance")
             return preview, None
 
         try:
@@ -334,6 +364,28 @@ def download_job(job_id):
     return send_file(
         buffer,
         mimetype="application/zip",
+        as_attachment=True,
+        download_name=download_name,
+    )
+
+
+@bp.get("/api/jobs/<job_id>/download/preview")
+def download_preview_dxf(job_id):
+    output_dir = os.path.join(JOBS_DIR, job_id, "output")
+    use_raw = request.args.get("raw", "").lower() in ("1", "true", "yes")
+    preview_path = os.path.join(
+        output_dir, "preview-raw.dxf" if use_raw else "preview.dxf"
+    )
+    if not os.path.isfile(preview_path):
+        preview_path = os.path.join(output_dir, "preview.dxf")
+    if not os.path.isfile(preview_path):
+        return jsonify({"error": "Preview DXF not found"}), 404
+
+    default_name = "preview-raw.dxf" if use_raw else "preview.dxf"
+    download_name = _resolve_download_name(request.args.get("filename"), default_name)
+    return send_file(
+        preview_path,
+        mimetype="application/dxf",
         as_attachment=True,
         download_name=download_name,
     )

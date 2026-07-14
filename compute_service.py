@@ -8,7 +8,7 @@ from typing import Any
 from urllib import error, request
 
 import config
-from dxf_serializer import decode_base64_dxf_text, encode_file_to_base64, merge_summoned_layer_dxfs
+from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs, normalize_hops_preview_dxf
 
 _GRASSHOPPER_CALL_LOCK = threading.Lock()
 
@@ -131,9 +131,14 @@ class ComputeService:
                 "inputText": input_text,
                 "inputTextPt": input_text_pt,
             }
-        preview_dxf_text, input_text, input_text_pt = self._extract_2d_preview(response_data)
+        preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats, input_text, input_text_pt = (
+            self._extract_2d_preview(response_data)
+        )
         return {
             "previewDxfText": preview_dxf_text,
+            "previewDxfBytes": preview_dxf_bytes,
+            "previewDxfRawBytes": preview_dxf_raw_bytes,
+            "previewNormalizeStats": normalize_stats,
             "inputText": input_text,
             "inputTextPt": input_text_pt,
         }
@@ -175,7 +180,7 @@ class ComputeService:
 
     def _extract_2d_preview(
         self, response_data: dict[str, Any]
-    ) -> tuple[str, list[str] | None, list[dict[str, Any]] | None]:
+    ) -> tuple[str, bytes, bytes, dict, list[str] | None, list[dict[str, Any]] | None]:
         b64_text = self._try_extract_output_text(
             response_data, config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
         )
@@ -184,13 +189,15 @@ class ComputeService:
                 f"Compute returned no data for {config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output"
             )
         try:
-            preview_dxf_text = decode_base64_dxf_text(b64_text)
+            preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats = (
+                normalize_hops_preview_dxf(b64_text)
+            )
         except ValueError as exc:
             raise ComputeServiceError(
                 f"{config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output is not valid base64 DXF: {exc}"
             ) from exc
         input_text, input_text_pt = self._extract_preview_input_text(response_data)
-        return preview_dxf_text, input_text, input_text_pt
+        return preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats, input_text, input_text_pt
 
     def _extract_3d_preview(
         self, response_data: dict[str, Any]
