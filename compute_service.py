@@ -59,6 +59,7 @@ class ComputeService:
         sheet_width: int | None = None,
         sheet_height: int | None = None,
         sheet_thickness: int | None = None,
+        metadata_overrides: dict[str, Any] | None = None,
     ) -> tuple[
         list[dict[str, str]],
         list[dict[str, Any]] | None,
@@ -80,6 +81,7 @@ class ComputeService:
             sheet_width=sheet_width,
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
+            metadata_overrides=metadata_overrides,
         )
         return (
             self._extract_layer_outputs_by_branch(response_data),
@@ -258,6 +260,7 @@ class ComputeService:
         sheet_width: int | None = None,
         sheet_height: int | None = None,
         sheet_thickness: int | None = None,
+        metadata_overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
@@ -320,6 +323,20 @@ class ComputeService:
                         },
                     },
                 ]
+            )
+        if run_nesting:
+            values.append(
+                {
+                    "ParamName": config.SUMMON_METADATA_OVERRIDES_PARAM,
+                    "InnerTree": {
+                        GH_SCALAR_PATH: [
+                            {
+                                "type": "System.String",
+                                "data": json.dumps(metadata_overrides or {}),
+                            }
+                        ]
+                    },
+                }
             )
         payload = self._compute_post(
             "/grasshopper",
