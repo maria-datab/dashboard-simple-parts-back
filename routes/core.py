@@ -118,6 +118,34 @@ def _parse_geometry_mode() -> int:
     return 1 if raw in ("1", "true") else 0
 
 
+def _parse_metadata_overrides() -> tuple[dict[str, dict[str, str]] | None, tuple | None]:
+    raw = request.form.get("metadataOverrides", "{}")
+    if raw is None or not str(raw).strip():
+        return {}, None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None, (jsonify({"error": "metadataOverrides must be valid JSON"}), 400)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "metadataOverrides must be a JSON object"}), 400)
+
+    result: dict[str, dict[str, str]] = {}
+    for key, value in data.items():
+        part_key = str(key).strip()
+        if not part_key or not isinstance(value, dict):
+            continue
+        entry: dict[str, str] = {}
+        for field in ("nr", "mat", "anz"):
+            if field not in value or value[field] is None:
+                continue
+            text = str(value[field]).strip()
+            if text:
+                entry[field] = text
+        if entry:
+            result[part_key] = entry
+    return result, None
+
+
 def _solve_hops(upload, *, run_nesting: bool = True):
     filename = os.path.basename(upload.filename or "input.dxf")
     suffix = _input_suffix(filename)
@@ -176,6 +204,10 @@ def _solve_hops(upload, *, run_nesting: bool = True):
                 400,
             )
 
+        metadata_overrides, metadata_err = _parse_metadata_overrides()
+        if metadata_err:
+            return None, metadata_err
+
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         (
@@ -197,6 +229,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             sheet_width=sheet_width,
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
+            metadata_overrides=metadata_overrides,
         )
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]

@@ -59,6 +59,7 @@ class ComputeService:
         sheet_width: int | None = None,
         sheet_height: int | None = None,
         sheet_thickness: int | None = None,
+        metadata_overrides: dict[str, Any] | None = None,
     ) -> tuple[
         list[dict[str, str]],
         list[dict[str, Any]] | None,
@@ -80,6 +81,7 @@ class ComputeService:
             sheet_width=sheet_width,
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
+            metadata_overrides=metadata_overrides,
         )
         return (
             self._extract_layer_outputs_by_branch(response_data),
@@ -125,20 +127,30 @@ class ComputeService:
             geometry_mode=geometry_mode,
         )
         if geometry_mode == 1:
-            meshes3d, input_text, input_text_pt = self._extract_3d_preview(response_data)
+            meshes3d, initial_part_keys, input_text, input_text_pt = self._extract_3d_preview(
+                response_data
+            )
             return {
                 "meshes3d": meshes3d,
+                "initialPartKeys": initial_part_keys,
                 "inputText": input_text,
                 "inputTextPt": input_text_pt,
             }
-        preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats, input_text, input_text_pt = (
-            self._extract_2d_preview(response_data)
-        )
+        (
+            preview_dxf_text,
+            preview_dxf_bytes,
+            preview_dxf_raw_bytes,
+            normalize_stats,
+            initial_part_keys,
+            input_text,
+            input_text_pt,
+        ) = self._extract_2d_preview(response_data)
         return {
             "previewDxfText": preview_dxf_text,
             "previewDxfBytes": preview_dxf_bytes,
             "previewDxfRawBytes": preview_dxf_raw_bytes,
             "previewNormalizeStats": normalize_stats,
+            "initialPartKeys": initial_part_keys,
             "inputText": input_text,
             "inputTextPt": input_text_pt,
         }
@@ -178,9 +190,24 @@ class ComputeService:
         )
         return input_text, input_text_pt
 
+    def _extract_initial_part_keys(
+        self, response_data: dict[str, Any]
+    ) -> list[str] | None:
+        return self._extract_string_leaves(
+            response_data, config.SUMMON_INITIAL_PART_KEYS_OUTPUT
+        )
+
     def _extract_2d_preview(
         self, response_data: dict[str, Any]
-    ) -> tuple[str, bytes, bytes, dict, list[str] | None, list[dict[str, Any]] | None]:
+    ) -> tuple[
+        str,
+        bytes,
+        bytes,
+        dict,
+        list[str] | None,
+        list[str] | None,
+        list[dict[str, Any]] | None,
+    ]:
         b64_text = self._try_extract_output_text(
             response_data, config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
         )
@@ -196,17 +223,32 @@ class ComputeService:
             raise ComputeServiceError(
                 f"{config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output is not valid base64 DXF: {exc}"
             ) from exc
+        initial_part_keys = self._extract_initial_part_keys(response_data)
         input_text, input_text_pt = self._extract_preview_input_text(response_data)
-        return preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats, input_text, input_text_pt
+        return (
+            preview_dxf_text,
+            preview_dxf_bytes,
+            preview_dxf_raw_bytes,
+            normalize_stats,
+            initial_part_keys,
+            input_text,
+            input_text_pt,
+        )
 
     def _extract_3d_preview(
         self, response_data: dict[str, Any]
-    ) -> tuple[list[dict[str, Any]] | None, list[str] | None, list[dict[str, Any]] | None]:
+    ) -> tuple[
+        list[dict[str, Any]] | None,
+        list[str] | None,
+        list[str] | None,
+        list[dict[str, Any]] | None,
+    ]:
         meshes3d = self._extract_meshes_3d(
             response_data, param_name=config.SUMMON_3D_VIEWER_CONTENT_OUTPUT
         )
+        initial_part_keys = self._extract_initial_part_keys(response_data)
         input_text, input_text_pt = self._extract_preview_input_text(response_data)
-        return meshes3d, input_text, input_text_pt
+        return meshes3d, initial_part_keys, input_text, input_text_pt
 
     def _solve_summon2d_response(
         self,
@@ -218,6 +260,7 @@ class ComputeService:
         sheet_width: int | None = None,
         sheet_height: int | None = None,
         sheet_thickness: int | None = None,
+        metadata_overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
@@ -280,6 +323,20 @@ class ComputeService:
                         },
                     },
                 ]
+            )
+        if run_nesting:
+            values.append(
+                {
+                    "ParamName": config.SUMMON_METADATA_OVERRIDES_PARAM,
+                    "InnerTree": {
+                        GH_SCALAR_PATH: [
+                            {
+                                "type": "System.String",
+                                "data": json.dumps(metadata_overrides or {}),
+                            }
+                        ]
+                    },
+                }
             )
         payload = self._compute_post(
             "/grasshopper",
