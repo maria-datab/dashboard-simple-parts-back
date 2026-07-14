@@ -112,6 +112,11 @@ def _parse_run_nesting() -> bool:
     return request.form.get("run", "true").lower() in ("1", "true", "yes")
 
 
+def _parse_geometry_mode() -> int:
+    raw = str(request.form.get("geometryMode", "0")).strip().lower()
+    return 1 if raw in ("1", "true") else 0
+
+
 def _solve_hops(upload, *, run_nesting: bool = True):
     filename = os.path.basename(upload.filename or "input.dxf")
     suffix = _input_suffix(filename)
@@ -122,18 +127,12 @@ def _solve_hops(upload, *, run_nesting: bool = True):
     try:
         upload.save(path)
         service = create_service()
+        geometry_mode = _parse_geometry_mode()
         if not run_nesting:
-            if suffix == ".dwg":
-                preview_dxf_text, dwg_text, dwg_text_pt = service.solve_dwg_preview_only(
-                    path, filename=filename
-                )
-                return {
-                    "previewDxfText": preview_dxf_text,
-                    "dwgText": dwg_text,
-                    "dwgTextPt": dwg_text_pt,
-                }, None
-            meshes3d = service.solve_meshes3d_only(path, filename=filename)
-            return {"meshes3d": meshes3d}, None
+            preview = service.solve_preview_only(
+                path, filename=filename, geometry_mode=geometry_mode
+            )
+            return preview, None
 
         try:
             sheet_width = int(float(request.form["sheetWidth"]))
@@ -164,6 +163,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             path,
             filename=filename,
             run_nesting=True,
+            geometry_mode=geometry_mode,
             sheet_width=sheet_width,
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
