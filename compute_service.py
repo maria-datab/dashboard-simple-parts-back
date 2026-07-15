@@ -8,12 +8,7 @@ from typing import Any
 from urllib import error, request
 
 import config
-from dxf_serializer import (
-    encode_file_to_base64,
-    merge_summoned_layer_dxfs,
-    normalize_hops_preview_dxf,
-    normalize_hops_preview_dxf_parts,
-)
+from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs
 
 _GRASSHOPPER_CALL_LOCK = threading.Lock()
 
@@ -136,47 +131,26 @@ class ComputeService:
         *,
         geometry_mode: int = 0,
     ) -> dict[str, Any]:
-        """Run GH with Run=false; return preview JSON fields based on geometry_mode."""
+        """Run GH with Run=false; return preview mesh JSON from 2D or 3D viewer content."""
         response_data = self._solve_summon2d_response(
             file_path,
             filename=filename,
             run_nesting=False,
             geometry_mode=geometry_mode,
         )
-        if geometry_mode == 1:
-            meshes3d, initial_part_keys, input_text, input_text_pt = self._extract_3d_preview(
-                response_data
-            )
-            post_injection_names, post_injection_amount = self._extract_post_injection_metadata(
-                response_data
-            )
-            return {
-                "meshes3d": meshes3d,
-                "initialPartKeys": initial_part_keys,
-                "postInjectionNames": post_injection_names,
-                "postInjectionAmount": post_injection_amount,
-                "inputText": input_text,
-                "inputTextPt": input_text_pt,
-            }
-        (
-            preview_dxf_text,
-            preview_dxf_bytes,
-            preview_dxf_raw_bytes,
-            normalize_stats,
-            initial_part_keys,
-            input_text,
-            input_text_pt,
-            preview_part_dxf_texts,
-        ) = self._extract_2d_preview(response_data)
+        param_name = (
+            config.SUMMON_3D_VIEWER_CONTENT_OUTPUT
+            if geometry_mode == 1
+            else config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
+        )
+        meshes3d, initial_part_keys, input_text, input_text_pt = self._extract_mesh_preview(
+            response_data, param_name
+        )
         post_injection_names, post_injection_amount = self._extract_post_injection_metadata(
             response_data
         )
         return {
-            "previewDxfText": preview_dxf_text,
-            "previewDxfBytes": preview_dxf_bytes,
-            "previewDxfRawBytes": preview_dxf_raw_bytes,
-            "previewNormalizeStats": normalize_stats,
-            "previewPartDxfTexts": preview_part_dxf_texts,
+            "meshes3d": meshes3d,
             "initialPartKeys": initial_part_keys,
             "postInjectionNames": post_injection_names,
             "postInjectionAmount": post_injection_amount,
@@ -187,26 +161,12 @@ class ComputeService:
     def solve_meshes3d_only(
         self, file_path: str, filename: str | None = None, *, geometry_mode: int = 1
     ) -> list[dict[str, Any]] | None:
-        """Run GH with Run=false; return only 3DViewerContent mesh JSON."""
+        """Run GH with Run=false; return preview mesh JSON for the given geometry mode."""
         result = self.solve_preview_only(
             file_path, filename=filename, geometry_mode=geometry_mode
         )
         meshes3d = result.get("meshes3d")
         return meshes3d if isinstance(meshes3d, list) else None
-
-    def solve_dwg_preview_only(
-        self, file_path: str, filename: str | None = None, *, geometry_mode: int = 0
-    ) -> tuple[str, list[str] | None, list[dict[str, Any]] | None]:
-        """Run GH with Run=false; return 2DViewerContent as DXF text plus InputText labels."""
-        result = self.solve_preview_only(
-            file_path, filename=filename, geometry_mode=geometry_mode
-        )
-        preview_dxf_text = result.get("previewDxfText")
-        if not preview_dxf_text:
-            raise ComputeServiceError(
-                f"Compute returned no data for {config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output"
-            )
-        return preview_dxf_text, result.get("inputText"), result.get("inputTextPt")
 
     def _extract_preview_input_text(
         self, response_data: dict[str, Any]
@@ -238,76 +198,17 @@ class ComputeService:
         )
         return names, amounts
 
-    def _extract_2d_preview(
-        self, response_data: dict[str, Any]
-    ) -> tuple[
-        str,
-        bytes,
-        bytes,
-        dict,
-        list[str] | None,
-        list[str] | None,
-        list[dict[str, Any]] | None,
-        list[str] | None,
-    ]:
-        b64_texts = self._extract_string_leaves(
-            response_data, config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
-        )
-        if not b64_texts:
-            single = self._try_extract_output_text(
-                response_data, config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
-            )
-            if single:
-                b64_texts = [single]
-        if not b64_texts:
-            raise ComputeServiceError(
-                f"Compute returned no data for {config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output"
-            )
-
-        preview_part_dxf_texts: list[str] | None = None
-        try:
-            if len(b64_texts) == 1:
-                preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats = (
-                    normalize_hops_preview_dxf(b64_texts[0])
-                )
-            else:
-                (
-                    preview_part_dxf_texts,
-                    preview_dxf_text,
-                    preview_dxf_bytes,
-                    _part_bytes,
-                    normalize_stats,
-                ) = normalize_hops_preview_dxf_parts(b64_texts)
-                preview_dxf_raw_bytes = preview_dxf_bytes
-        except ValueError as exc:
-            raise ComputeServiceError(
-                f"{config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output is not valid base64 DXF: {exc}"
-            ) from exc
-
-        initial_part_keys = self._extract_initial_part_keys(response_data)
-        input_text, input_text_pt = self._extract_preview_input_text(response_data)
-        return (
-            preview_dxf_text,
-            preview_dxf_bytes,
-            preview_dxf_raw_bytes,
-            normalize_stats,
-            initial_part_keys,
-            input_text,
-            input_text_pt,
-            preview_part_dxf_texts,
-        )
-
-    def _extract_3d_preview(
-        self, response_data: dict[str, Any]
+    def _extract_mesh_preview(
+        self,
+        response_data: dict[str, Any],
+        param_name: str,
     ) -> tuple[
         list[dict[str, Any]] | None,
         list[str] | None,
         list[str] | None,
         list[dict[str, Any]] | None,
     ]:
-        meshes3d = self._extract_meshes_3d(
-            response_data, param_name=config.SUMMON_3D_VIEWER_CONTENT_OUTPUT
-        )
+        meshes3d = self._extract_meshes_3d(response_data, param_name=param_name)
         initial_part_keys = self._extract_initial_part_keys(response_data)
         input_text, input_text_pt = self._extract_preview_input_text(response_data)
         return meshes3d, initial_part_keys, input_text, input_text_pt
