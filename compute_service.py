@@ -15,6 +15,13 @@ _GRASSHOPPER_CALL_LOCK = threading.Lock()
 GH_SCALAR_PATH = "{0}"
 
 
+def _normalize_csv_folder(csv_folder: str | None) -> str:
+    """Forward slashes only — GH treats CSVFolder as regex on Windows paths."""
+    if not csv_folder or not str(csv_folder).strip():
+        return ""
+    return Path(str(csv_folder)).as_posix()
+
+
 class ComputeServiceError(RuntimeError):
     """Rhino.Compute failure or bad GH response — becomes HTTP 500 in app.py."""
 
@@ -293,6 +300,7 @@ class ComputeService:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
 
+        csv_folder = _normalize_csv_folder(csv_folder)
         serialized = encode_file_to_base64(file_path)
         filename = filename or Path(file_path).name
         values = [
