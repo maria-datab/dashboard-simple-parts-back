@@ -9,6 +9,7 @@ from urllib import error, request
 
 import config
 from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs
+from metadata_overrides import write_metadata_overrides_sidecar
 
 _GRASSHOPPER_CALL_LOCK = threading.Lock()
 
@@ -290,6 +291,7 @@ class ComputeService:
                 ]
             )
         if run_nesting:
+            write_metadata_overrides_sidecar(csv_folder, metadata_overrides)
             values.append(
                 {
                     "ParamName": config.SUMMON_METADATA_OVERRIDES_PARAM,
@@ -297,7 +299,11 @@ class ComputeService:
                         GH_SCALAR_PATH: [
                             {
                                 "type": "System.String",
-                                "data": json.dumps(metadata_overrides or {}),
+                                "data": json.dumps(
+                                    metadata_overrides or {},
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                ),
                             }
                         ]
                     },

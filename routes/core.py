@@ -21,6 +21,12 @@ from dxf_serializer import (
 )
 from dxf_to_pdf import load_branch_doc, render_branch_dxfs_to_pdf
 from llm_chat import parse_chat_intent
+from metadata_overrides import (
+    apply_label_overrides_to_nesting_dxf,
+    merge_post_injection_with_overrides,
+    parse_metadata_overrides_json,
+    write_metadata_overrides_sidecar,
+)
 from routes._paths import JOBS_DIR
 
 bp = Blueprint("core", __name__)
@@ -119,30 +125,12 @@ def _parse_geometry_mode() -> int:
 
 def _parse_metadata_overrides() -> tuple[dict[str, dict[str, str]] | None, tuple | None]:
     raw = request.form.get("metadataOverrides", "{}")
-    if raw is None or not str(raw).strip():
-        return {}, None
     try:
-        data = json.loads(raw)
+        return parse_metadata_overrides_json(raw), None
     except json.JSONDecodeError:
         return None, (jsonify({"error": "metadataOverrides must be valid JSON"}), 400)
-    if not isinstance(data, dict):
-        return None, (jsonify({"error": "metadataOverrides must be a JSON object"}), 400)
-
-    result: dict[str, dict[str, str]] = {}
-    for key, value in data.items():
-        part_key = str(key).strip()
-        if not part_key or not isinstance(value, dict):
-            continue
-        entry: dict[str, str] = {}
-        for field in ("nr", "mat", "anz"):
-            if field not in value or value[field] is None:
-                continue
-            text = str(value[field]).strip()
-            if text:
-                entry[field] = text
-        if entry:
-            result[part_key] = entry
-    return result, None
+    except ValueError as exc:
+        return None, (jsonify({"error": str(exc)}), 400)
 
 
 def _solve_hops(upload, *, run_nesting: bool = True):
@@ -183,6 +171,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         os.makedirs(output_dir, exist_ok=True)
         Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
         csv_folder = config.nest_csv_folder(job_id, output_dir)
+        write_metadata_overrides_sidecar(csv_folder, metadata_overrides)
 
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
@@ -216,9 +205,21 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             nesting_csv = Path(nesting_csv_path).read_text(encoding="utf-8")
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
+        original_post_injection_names = post_injection_names
+        post_injection_names, post_injection_amount = merge_post_injection_with_overrides(
+            initial_part_keys,
+            post_injection_names,
+            post_injection_amount,
+            metadata_overrides,
+        )
         merge_summoned_layer_dxfs_multi(layer_branches, summoned_path)
         normalize_summoned_layers_for_export(summoned_path)
         apply_nesting_layer_colors_to_path(summoned_path)
+        apply_label_overrides_to_nesting_dxf(
+            summoned_path,
+            original_names=original_post_injection_names,
+            merged_names=post_injection_names,
+        )
         geometry_data = read_embedded_geometry(summoned_path)
         dxf_text = Path(summoned_path).read_text(encoding="utf-8", errors="replace")
         first_branch = layer_branches[0] if layer_branches else {}
@@ -285,6 +286,10 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "hasData": bool(post_injection_amount),
             "dataLength": len(post_injection_amount or []),
         }
+        routing["metadataOverridesReceived"] = {
+            "hasData": bool(metadata_overrides),
+            "dataLength": len(metadata_overrides or {}),
+        }
 
         branches_dir = os.path.join(output_dir, "branches")
         os.makedirs(branches_dir, exist_ok=True)
@@ -320,6 +325,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "unassignedReasons": unassigned_reasons,
             "unassignedMeshes3d": unassigned_meshes3d,
             "hasUnassignedDxf": has_unassigned_dxf,
+            "metadataOverridesReceived": metadata_overrides,
             "routing": routing,
         }, None
     except ComputeServiceError as exc:
