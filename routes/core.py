@@ -208,6 +208,14 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         if metadata_err:
             return None, metadata_err
 
+        job_dir = os.path.join(JOBS_DIR, job_id)
+        output_dir = os.path.join(job_dir, "output")
+        os.makedirs(output_dir, exist_ok=True)
+        Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
+        csv_folder = (
+            Path(output_dir).resolve().as_posix() if config.RUN_LOCALLY else ""
+        )
+
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
         (
@@ -230,7 +238,11 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
             metadata_overrides=metadata_overrides,
+            csv_folder=csv_folder,
         )
+        nesting_csv_path = os.path.join(output_dir, "nesting.csv")
+        if not str(nesting_csv or "").strip() and os.path.isfile(nesting_csv_path):
+            nesting_csv = Path(nesting_csv_path).read_text(encoding="utf-8")
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
         merge_summoned_layer_dxfs_multi(layer_branches, summoned_path)
@@ -291,11 +303,8 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "dataLength": len(nesting_csv or ""),
         }
 
-        job_dir = os.path.join(JOBS_DIR, job_id)
-        output_dir = os.path.join(job_dir, "output")
         branches_dir = os.path.join(output_dir, "branches")
         os.makedirs(branches_dir, exist_ok=True)
-        Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
         Path(os.path.join(output_dir, "result.dxf")).write_text(dxf_text, encoding="utf-8")
         for index, branch_layers in enumerate(layer_branches):
             branch_path = os.path.join(branches_dir, f"{index}.dxf")
@@ -309,10 +318,8 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             texts=unassigned_text,
             text_points=unassigned_text_pt,
         )
-        if nesting_csv is not None:
-            Path(os.path.join(output_dir, "nesting.csv")).write_text(
-                nesting_csv, encoding="utf-8"
-            )
+        if nesting_csv is not None and str(nesting_csv).strip():
+            Path(nesting_csv_path).write_text(nesting_csv, encoding="utf-8")
 
         return {
             "jobId": job_id,
