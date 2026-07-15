@@ -17,6 +17,7 @@ from dxf_serializer import (
     merge_summoned_layer_dxfs,
     merge_summoned_layer_dxfs_multi,
     normalize_summoned_layers_for_export,
+    write_dxf_bytes,
     write_unassigned_dxf,
 )
 from dxf_to_pdf import load_branch_doc, render_branch_dxfs_to_pdf
@@ -112,6 +113,39 @@ def _parse_run_nesting() -> bool:
     return request.form.get("run", "true").lower() in ("1", "true", "yes")
 
 
+def _parse_geometry_mode() -> int:
+    raw = str(request.form.get("geometryMode", "0")).strip().lower()
+    return 1 if raw in ("1", "true") else 0
+
+
+def _parse_metadata_overrides() -> tuple[dict[str, dict[str, str]] | None, tuple | None]:
+    raw = request.form.get("metadataOverrides", "{}")
+    if raw is None or not str(raw).strip():
+        return {}, None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None, (jsonify({"error": "metadataOverrides must be valid JSON"}), 400)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "metadataOverrides must be a JSON object"}), 400)
+
+    result: dict[str, dict[str, str]] = {}
+    for key, value in data.items():
+        part_key = str(key).strip()
+        if not part_key or not isinstance(value, dict):
+            continue
+        entry: dict[str, str] = {}
+        for field in ("nr", "mat", "anz"):
+            if field not in value or value[field] is None:
+                continue
+            text = str(value[field]).strip()
+            if text:
+                entry[field] = text
+        if entry:
+            result[part_key] = entry
+    return result, None
+
+
 def _solve_hops(upload, *, run_nesting: bool = True):
     filename = os.path.basename(upload.filename or "input.dxf")
     suffix = _input_suffix(filename)
@@ -122,18 +156,41 @@ def _solve_hops(upload, *, run_nesting: bool = True):
     try:
         upload.save(path)
         service = create_service()
+        geometry_mode = _parse_geometry_mode()
         if not run_nesting:
-            if suffix == ".dwg":
-                preview_dxf_text, dwg_text, dwg_text_pt = service.solve_dwg_preview_only(
-                    path, filename=filename
+            preview = service.solve_preview_only(
+                path, filename=filename, geometry_mode=geometry_mode
+            )
+            preview_dxf_bytes = preview.pop("previewDxfBytes", None)
+            preview_dxf_raw_bytes = preview.pop("previewDxfRawBytes", None)
+            normalize_stats = preview.pop("previewNormalizeStats", None)
+            preview_dxf_text = preview.get("previewDxfText")
+            if preview_dxf_bytes or preview_dxf_text:
+                preview_job_id = str(uuid4())
+                preview_dir = os.path.join(JOBS_DIR, preview_job_id, "output")
+                os.makedirs(preview_dir, exist_ok=True)
+                preview_path = os.path.join(preview_dir, "preview.dxf")
+                raw_path = os.path.join(preview_dir, "preview-raw.dxf")
+                raw_payload = preview_dxf_raw_bytes or preview_dxf_bytes or preview_dxf_text.encode(
+                    "utf-8", errors="replace"
                 )
-                return {
-                    "previewDxfText": preview_dxf_text,
-                    "dwgText": dwg_text,
-                    "dwgTextPt": dwg_text_pt,
-                }, None
-            meshes3d = service.solve_meshes3d_only(path, filename=filename)
-            return {"meshes3d": meshes3d}, None
+                write_dxf_bytes(raw_path, raw_payload)
+                normalized_payload = preview_dxf_bytes or preview_dxf_text.encode(
+                    "utf-8", errors="replace"
+                )
+                write_dxf_bytes(preview_path, normalized_payload)
+                clean_stats = normalize_stats or {
+                    "rawSize": len(raw_payload),
+                    "cleanSize": len(normalized_payload),
+                    "entityCount": None,
+                }
+                preview["previewJobId"] = preview_job_id
+                preview["previewDxfSize"] = clean_stats.get("cleanSize", len(normalized_payload))
+                preview["previewDxfRawSize"] = clean_stats.get("rawSize", len(raw_payload))
+                preview["previewEntityCount"] = clean_stats.get("entityCount")
+                preview["previewJoinedCount"] = clean_stats.get("joinedCount")
+                preview["previewJoinTolerance"] = clean_stats.get("joinTolerance")
+            return preview, None
 
         try:
             sheet_width = int(float(request.form["sheetWidth"]))
@@ -146,6 +203,10 @@ def _solve_hops(upload, *, run_nesting: bool = True):
                 jsonify({"error": "Missing or invalid sheetWidth/sheetHeight/sheetThickness"}),
                 400,
             )
+
+        metadata_overrides, metadata_err = _parse_metadata_overrides()
+        if metadata_err:
+            return None, metadata_err
 
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
@@ -164,9 +225,11 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             path,
             filename=filename,
             run_nesting=True,
+            geometry_mode=geometry_mode,
             sheet_width=sheet_width,
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
+            metadata_overrides=metadata_overrides,
         )
         unassigned_ids = unassigned_data["ids"]
         unassigned_reasons = unassigned_data["reasons"]
@@ -334,6 +397,28 @@ def download_job(job_id):
     return send_file(
         buffer,
         mimetype="application/zip",
+        as_attachment=True,
+        download_name=download_name,
+    )
+
+
+@bp.get("/api/jobs/<job_id>/download/preview")
+def download_preview_dxf(job_id):
+    output_dir = os.path.join(JOBS_DIR, job_id, "output")
+    use_raw = request.args.get("raw", "").lower() in ("1", "true", "yes")
+    preview_path = os.path.join(
+        output_dir, "preview-raw.dxf" if use_raw else "preview.dxf"
+    )
+    if not os.path.isfile(preview_path):
+        preview_path = os.path.join(output_dir, "preview.dxf")
+    if not os.path.isfile(preview_path):
+        return jsonify({"error": "Preview DXF not found"}), 404
+
+    default_name = "preview-raw.dxf" if use_raw else "preview.dxf"
+    download_name = _resolve_download_name(request.args.get("filename"), default_name)
+    return send_file(
+        preview_path,
+        mimetype="application/dxf",
         as_attachment=True,
         download_name=download_name,
     )

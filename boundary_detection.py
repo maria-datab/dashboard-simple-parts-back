@@ -429,6 +429,24 @@ def find_boundaries(doc, tolerance=0.01):
     return _dedupe_boundaries(raw)
 
 
+def resolve_preview_join_tolerance(doc, base=0.01, scale=1e-5):
+    """Adaptive endpoint snap tolerance from modelspace curve extents."""
+    from curve_geometry import flatten_entity_xy
+
+    xs = []
+    ys = []
+    for entity in doc.modelspace():
+        if entity.dxftype() not in CURVE_TYPES:
+            continue
+        for x, y in flatten_entity_xy(entity, base):
+            xs.append(float(x))
+            ys.append(float(y))
+    if not xs:
+        return base
+    diag = math.hypot(max(xs) - min(xs), max(ys) - min(ys))
+    return max(base, diag * scale)
+
+
 def find_join_chains(doc, tolerance=0.01):
     """
     Find endpoint-connected curve chains for DXF export join (open and closed).
