@@ -8,7 +8,12 @@ from typing import Any
 from urllib import error, request
 
 import config
-from dxf_serializer import encode_file_to_base64, merge_summoned_layer_dxfs, normalize_hops_preview_dxf
+from dxf_serializer import (
+    encode_file_to_base64,
+    merge_summoned_layer_dxfs,
+    normalize_hops_preview_dxf,
+    normalize_hops_preview_dxf_parts,
+)
 
 _GRASSHOPPER_CALL_LOCK = threading.Lock()
 
@@ -161,6 +166,7 @@ class ComputeService:
             initial_part_keys,
             input_text,
             input_text_pt,
+            preview_part_dxf_texts,
         ) = self._extract_2d_preview(response_data)
         post_injection_names, post_injection_amount = self._extract_post_injection_metadata(
             response_data
@@ -170,6 +176,7 @@ class ComputeService:
             "previewDxfBytes": preview_dxf_bytes,
             "previewDxfRawBytes": preview_dxf_raw_bytes,
             "previewNormalizeStats": normalize_stats,
+            "previewPartDxfTexts": preview_part_dxf_texts,
             "initialPartKeys": initial_part_keys,
             "postInjectionNames": post_injection_names,
             "postInjectionAmount": post_injection_amount,
@@ -241,22 +248,42 @@ class ComputeService:
         list[str] | None,
         list[str] | None,
         list[dict[str, Any]] | None,
+        list[str] | None,
     ]:
-        b64_text = self._try_extract_output_text(
+        b64_texts = self._extract_string_leaves(
             response_data, config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
         )
-        if not b64_text:
+        if not b64_texts:
+            single = self._try_extract_output_text(
+                response_data, config.SUMMON_2D_VIEWER_CONTENT_OUTPUT
+            )
+            if single:
+                b64_texts = [single]
+        if not b64_texts:
             raise ComputeServiceError(
                 f"Compute returned no data for {config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output"
             )
+
+        preview_part_dxf_texts: list[str] | None = None
         try:
-            preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats = (
-                normalize_hops_preview_dxf(b64_text)
-            )
+            if len(b64_texts) == 1:
+                preview_dxf_text, preview_dxf_bytes, preview_dxf_raw_bytes, normalize_stats = (
+                    normalize_hops_preview_dxf(b64_texts[0])
+                )
+            else:
+                (
+                    preview_part_dxf_texts,
+                    preview_dxf_text,
+                    preview_dxf_bytes,
+                    _part_bytes,
+                    normalize_stats,
+                ) = normalize_hops_preview_dxf_parts(b64_texts)
+                preview_dxf_raw_bytes = preview_dxf_bytes
         except ValueError as exc:
             raise ComputeServiceError(
                 f"{config.SUMMON_2D_VIEWER_CONTENT_OUTPUT} output is not valid base64 DXF: {exc}"
             ) from exc
+
         initial_part_keys = self._extract_initial_part_keys(response_data)
         input_text, input_text_pt = self._extract_preview_input_text(response_data)
         return (
@@ -267,6 +294,7 @@ class ComputeService:
             initial_part_keys,
             input_text,
             input_text_pt,
+            preview_part_dxf_texts,
         )
 
     def _extract_3d_preview(

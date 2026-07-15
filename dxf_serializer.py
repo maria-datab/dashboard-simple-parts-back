@@ -86,6 +86,8 @@ def _finalize_preview_doc_header(doc) -> None:
 
 def _promote_closed_polylines(doc) -> int:
     """Convert closed legacy POLYLINE entities to closed LWPOLYLINE."""
+    from boundary_detection import _copy_entity_xdata
+
     msp = doc.modelspace()
     promoted = 0
     to_delete = []
@@ -117,6 +119,7 @@ def _promote_closed_polylines(doc) -> int:
 
         poly = msp.add_lwpolyline(pts, format="xy", dxfattribs=attribs)
         poly.closed = True
+        _copy_entity_xdata(entity, poly)
         to_delete.append(entity)
         promoted += 1
 
@@ -149,6 +152,67 @@ def normalize_hops_preview_dxf(b64_text: str) -> tuple[str, bytes, bytes, dict]:
         "promotedPolylineCount": promoted_count,
     }
     return normalized_text, normalized_bytes, raw_bytes, stats
+
+
+def merge_hops_preview_part_dxfs(part_normalized_bytes: list[bytes]) -> bytes:
+    """Append each normalized per-part preview DXF into one sheet model."""
+    import ezdxf
+
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    for raw_bytes in part_normalized_bytes:
+        if not raw_bytes:
+            continue
+        part_doc = _read_doc_from_bytes(raw_bytes)
+        for entity in part_doc.modelspace():
+            msp.add_entity(entity.copy())
+    _finalize_preview_doc_header(doc)
+    return _doc_to_bytes(doc)
+
+
+def normalize_hops_preview_dxf_parts(
+    b64_texts: list[str],
+) -> tuple[list[str], str, bytes, list[bytes], dict]:
+    """
+    Decode a GH data tree of per-part 2DViewerContent strings, normalize each
+    part, merge into one preview DXF for display, and return parallel part texts.
+    """
+    if not b64_texts:
+        raise ValueError("empty per-part preview DXF list")
+
+    part_texts: list[str] = []
+    part_bytes: list[bytes] = []
+    raw_sizes: list[int] = []
+    entity_counts: list[int] = []
+    joined_total = 0
+    promoted_total = 0
+    join_tolerance = None
+
+    for b64_text in b64_texts:
+        normalized_text, normalized_bytes, raw_bytes, part_stats = normalize_hops_preview_dxf(
+            b64_text
+        )
+        part_texts.append(normalized_text)
+        part_bytes.append(normalized_bytes)
+        raw_sizes.append(part_stats.get("rawSize", len(raw_bytes)))
+        entity_counts.append(part_stats.get("entityCount", 0))
+        joined_total += part_stats.get("joinedCount", 0)
+        promoted_total += part_stats.get("promotedPolylineCount", 0)
+        if join_tolerance is None:
+            join_tolerance = part_stats.get("joinTolerance")
+
+    merged_bytes = merge_hops_preview_part_dxfs(part_bytes)
+    merged_text = merged_bytes.decode("utf-8", errors="replace")
+    stats = {
+        "partCount": len(part_texts),
+        "rawSize": sum(raw_sizes),
+        "cleanSize": len(merged_bytes),
+        "entityCount": sum(entity_counts),
+        "joinTolerance": join_tolerance,
+        "joinedCount": joined_total,
+        "promotedPolylineCount": promoted_total,
+    }
+    return part_texts, merged_text, merged_bytes, part_bytes, stats
 
 
 def write_clean_preview_dxf(path: str, raw_bytes: bytes) -> dict[str, int]:
