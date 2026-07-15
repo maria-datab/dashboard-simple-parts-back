@@ -36,6 +36,23 @@ else:
 
 COMPUTE_TIMEOUT_SECONDS = float(os.getenv("COMPUTE_TIMEOUT_SECONDS", "180"))
 
+# Directory on the Rhino.Compute host for CSV export when RUN_LOCALLY=false.
+# Forward slashes only — GH may treat this as regex on Windows paths.
+COMPUTE_CSV_TEMP_BASE = (
+    os.getenv("COMPUTE_CSV_TEMP_BASE", "C:/Temp/simple-parts-nesting")
+    .strip()
+    .rstrip("/\\")
+    .replace("\\", "/")
+)
+
+
+def nest_csv_folder(job_id: str, local_output_dir: Path | str) -> str:
+    """CSVFolder param for GH: local job dir, or Compute-side temp per job."""
+    if RUN_LOCALLY:
+        return Path(local_output_dir).resolve().as_posix()
+    job = str(job_id).strip()
+    return f"{COMPUTE_CSV_TEMP_BASE}/{job}" if job else COMPUTE_CSV_TEMP_BASE
+
 DEFINITIONS_DIR = _BACK_DIR / os.getenv("DEFINITIONS_DIR", "definitions")
 DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2d-nesting")
 
@@ -47,6 +64,8 @@ SUMMON_LAYER_OUTPUTS = ("Outside", "Inside", "Bores", "Text", "Sheets")
 SUMMON_2D_VIEWER_CONTENT_OUTPUT = "2DViewerContent"
 SUMMON_3D_VIEWER_CONTENT_OUTPUT = "3DViewerContent"
 SUMMON_INITIAL_PART_KEYS_OUTPUT = "InitialPartKeys"
+SUMMON_POST_INJECTION_NAMES_OUTPUT = "PostInjectionNames"
+SUMMON_POST_INJECTION_AMOUNT_OUTPUT = "PostInjectionAmount"
 SUMMON_METADATA_OVERRIDES_PARAM = "MetadataOverrides"
 SUMMON_CSV_FOLDER_PARAM = "CSVFolder"
 SUMMON_CSV_RUN_PARAM = "CSVRun"

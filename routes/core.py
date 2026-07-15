@@ -212,9 +212,7 @@ def _solve_hops(upload, *, run_nesting: bool = True):
         output_dir = os.path.join(job_dir, "output")
         os.makedirs(output_dir, exist_ok=True)
         Path(os.path.join(job_dir, f"input{suffix}")).write_bytes(Path(path).read_bytes())
-        csv_folder = (
-            Path(output_dir).resolve().as_posix() if config.RUN_LOCALLY else ""
-        )
+        csv_folder = config.nest_csv_folder(job_id, output_dir)
 
         summoned_fd, summoned_path = tempfile.mkstemp(suffix=".dxf")
         os.close(summoned_fd)
@@ -229,6 +227,9 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             unassigned_text,
             unassigned_text_pt,
             nesting_csv,
+            initial_part_keys,
+            post_injection_names,
+            post_injection_amount,
         ) = service.solve_summon2d_with_meshes3d(
             path,
             filename=filename,
@@ -302,6 +303,18 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "hasData": bool(str(nesting_csv or "").strip()),
             "dataLength": len(nesting_csv or ""),
         }
+        routing[config.SUMMON_INITIAL_PART_KEYS_OUTPUT] = {
+            "hasData": bool(initial_part_keys),
+            "dataLength": len(initial_part_keys or []),
+        }
+        routing[config.SUMMON_POST_INJECTION_NAMES_OUTPUT] = {
+            "hasData": bool(post_injection_names),
+            "dataLength": len(post_injection_names or []),
+        }
+        routing[config.SUMMON_POST_INJECTION_AMOUNT_OUTPUT] = {
+            "hasData": bool(post_injection_amount),
+            "dataLength": len(post_injection_amount or []),
+        }
 
         branches_dir = os.path.join(output_dir, "branches")
         os.makedirs(branches_dir, exist_ok=True)
@@ -325,6 +338,9 @@ def _solve_hops(upload, *, run_nesting: bool = True):
             "jobId": job_id,
             "dxfText": dxf_text,
             "assignedMeshes3d": assigned_meshes3d,
+            "initialPartKeys": initial_part_keys,
+            "postInjectionNames": post_injection_names,
+            "postInjectionAmount": post_injection_amount,
             "inputText": input_text,
             "inputTextPt": input_text_pt,
             "boundaries": geometry_data["boundaries"],

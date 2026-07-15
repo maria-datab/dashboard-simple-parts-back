@@ -15,6 +15,13 @@ _GRASSHOPPER_CALL_LOCK = threading.Lock()
 GH_SCALAR_PATH = "{0}"
 
 
+def _normalize_csv_folder(csv_folder: str | None) -> str:
+    """Forward slashes only — GH treats CSVFolder as regex on Windows paths."""
+    if not csv_folder or not str(csv_folder).strip():
+        return ""
+    return Path(str(csv_folder)).as_posix()
+
+
 class ComputeServiceError(RuntimeError):
     """Rhino.Compute failure or bad GH response — becomes HTTP 500 in app.py."""
 
@@ -72,8 +79,11 @@ class ComputeService:
         list[str] | None,
         list[dict[str, Any]] | None,
         str | None,
+        list[str] | None,
+        list[str] | None,
+        list[str] | None,
     ]:
-        """Run summon2d once; return layers, meshes, input/unassigned text, unassigned DXF, and nesting CSV."""
+        """Run summon2d once; return layers, meshes, text, CSV, and part association lists."""
         response_data = self._solve_summon2d_response(
             file_path,
             filename=filename,
@@ -110,6 +120,8 @@ class ComputeService:
                 response_data, config.SUMMON_UNASSIGNED_TEXT_PT_OUTPUT
             ),
             self._extract_nesting_csv_static(response_data),
+            self._extract_initial_part_keys(response_data),
+            *self._extract_post_injection_metadata(response_data),
         )
 
     def solve_preview_only(
@@ -130,9 +142,14 @@ class ComputeService:
             meshes3d, initial_part_keys, input_text, input_text_pt = self._extract_3d_preview(
                 response_data
             )
+            post_injection_names, post_injection_amount = self._extract_post_injection_metadata(
+                response_data
+            )
             return {
                 "meshes3d": meshes3d,
                 "initialPartKeys": initial_part_keys,
+                "postInjectionNames": post_injection_names,
+                "postInjectionAmount": post_injection_amount,
                 "inputText": input_text,
                 "inputTextPt": input_text_pt,
             }
@@ -145,12 +162,17 @@ class ComputeService:
             input_text,
             input_text_pt,
         ) = self._extract_2d_preview(response_data)
+        post_injection_names, post_injection_amount = self._extract_post_injection_metadata(
+            response_data
+        )
         return {
             "previewDxfText": preview_dxf_text,
             "previewDxfBytes": preview_dxf_bytes,
             "previewDxfRawBytes": preview_dxf_raw_bytes,
             "previewNormalizeStats": normalize_stats,
             "initialPartKeys": initial_part_keys,
+            "postInjectionNames": post_injection_names,
+            "postInjectionAmount": post_injection_amount,
             "inputText": input_text,
             "inputTextPt": input_text_pt,
         }
@@ -196,6 +218,18 @@ class ComputeService:
         return self._extract_string_leaves(
             response_data, config.SUMMON_INITIAL_PART_KEYS_OUTPUT
         )
+
+    def _extract_post_injection_metadata(
+        self, response_data: dict[str, Any]
+    ) -> tuple[list[str] | None, list[str] | None]:
+        """Parallel to InitialPartKeys — associated name (nr) and amount (anz) per part."""
+        names = self._extract_string_leaves(
+            response_data, config.SUMMON_POST_INJECTION_NAMES_OUTPUT
+        )
+        amounts = self._extract_string_leaves(
+            response_data, config.SUMMON_POST_INJECTION_AMOUNT_OUTPUT
+        )
+        return names, amounts
 
     def _extract_2d_preview(
         self, response_data: dict[str, Any]
@@ -266,6 +300,7 @@ class ComputeService:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
 
+        csv_folder = _normalize_csv_folder(csv_folder)
         serialized = encode_file_to_base64(file_path)
         filename = filename or Path(file_path).name
         values = [
