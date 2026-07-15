@@ -60,6 +60,7 @@ class ComputeService:
         sheet_height: int | None = None,
         sheet_thickness: int | None = None,
         metadata_overrides: dict[str, Any] | None = None,
+        csv_folder: str | None = None,
     ) -> tuple[
         list[dict[str, str]],
         list[dict[str, Any]] | None,
@@ -82,6 +83,7 @@ class ComputeService:
             sheet_height=sheet_height,
             sheet_thickness=sheet_thickness,
             metadata_overrides=metadata_overrides,
+            csv_folder=csv_folder,
         )
         return (
             self._extract_layer_outputs_by_branch(response_data),
@@ -107,9 +109,7 @@ class ComputeService:
             self._extract_point_leaves(
                 response_data, config.SUMMON_UNASSIGNED_TEXT_PT_OUTPUT
             ),
-            self._try_extract_unquoted_output_text_static(
-                response_data, config.SUMMON_NESTING_CSV_OUTPUT
-            ),
+            self._extract_nesting_csv_static(response_data),
         )
 
     def solve_preview_only(
@@ -261,6 +261,7 @@ class ComputeService:
         sheet_height: int | None = None,
         sheet_thickness: int | None = None,
         metadata_overrides: dict[str, Any] | None = None,
+        csv_folder: str | None = None,
     ) -> dict[str, Any]:
         if not self.definition_path.is_file():
             raise ComputeServiceError(f"Definition not found at {self.definition_path}")
@@ -335,6 +336,24 @@ class ComputeService:
                                 "data": json.dumps(metadata_overrides or {}),
                             }
                         ]
+                    },
+                }
+            )
+            values.append(
+                {
+                    "ParamName": config.SUMMON_CSV_FOLDER_PARAM,
+                    "InnerTree": {
+                        GH_SCALAR_PATH: [
+                            {"type": "System.String", "data": csv_folder or ""}
+                        ]
+                    },
+                }
+            )
+            values.append(
+                {
+                    "ParamName": config.SUMMON_CSV_RUN_PARAM,
+                    "InnerTree": {
+                        GH_SCALAR_PATH: [{"type": "System.Boolean", "data": True}]
                     },
                 }
             )
@@ -727,6 +746,20 @@ class ComputeService:
         if text is None:
             return None
         return ComputeService._strip_wrapping_quotes(text)
+
+    @staticmethod
+    def _extract_nesting_csv_static(payload: dict[str, Any]) -> str | None:
+        text = ComputeService._try_extract_output_text_static(
+            payload, config.SUMMON_NESTING_CSV_OUTPUT
+        )
+        if text is None:
+            return None
+        trimmed = ComputeService._strip_wrapping_quotes(text)
+        return (
+            trimmed.replace("\\r\\n", "\r\n")
+            .replace("\\n", "\n")
+            .replace("\\r", "\r")
+        )
 
     def _compute_post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload).encode("utf-8")
