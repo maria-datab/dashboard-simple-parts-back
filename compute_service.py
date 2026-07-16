@@ -365,6 +365,10 @@ class ComputeService:
         if not branches:
             names = ", ".join(config.SUMMON_LAYER_OUTPUTS)
             detail = self._summarize_gh_messages(payload)
+            if "Cast Dxf Sheets" in detail:
+                raise ComputeServiceError(
+                    "Zero parts nested / too large for sheet. Retry with a bigger sheet size"
+                )
             msg = f"Compute returned no data for any layer output ({names})"
             if detail:
                 msg = f"{msg}. {detail}"
