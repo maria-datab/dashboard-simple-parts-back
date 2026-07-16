@@ -20,7 +20,7 @@ from dxf_serializer import (
     write_unassigned_dxf,
 )
 from dxf_to_pdf import load_branch_doc, render_branch_dxfs_to_pdf
-from llm_chat import parse_chat_intent
+from llm import parse_chat_intent
 from metadata_overrides import (
     apply_label_overrides_to_nesting_dxf,
     merge_post_injection_with_overrides,
