@@ -1,6 +1,7 @@
 # Rhino.Compute client for simple-parts-summon2d-nesting (flatten, nest, merge to 2D DXF).
 
 import json
+import re
 import threading
 from contextlib import nullcontext
 from pathlib import Path
@@ -364,6 +365,10 @@ class ComputeService:
         if not branches:
             names = ", ".join(config.SUMMON_LAYER_OUTPUTS)
             detail = self._summarize_gh_messages(payload)
+            if "Cast Dxf Sheets" in detail:
+                raise ComputeServiceError(
+                    "Zero parts nested / too large for sheet. Retry with a bigger sheet size"
+                )
             msg = f"Compute returned no data for any layer output ({names})"
             if detail:
                 msg = f"{msg}. {detail}"
@@ -610,7 +615,12 @@ class ComputeService:
                     payload, param_name
                 )
             ]
-            ids = [id_value for id_value in ids if id_value]
+            # Drop GH quantity-only phantoms like "(x)" / "(x2)" with no part name.
+            ids = [
+                id_value
+                for id_value in ids
+                if id_value and not re.fullmatch(r"\(x\d*\)", id_value, flags=re.IGNORECASE)
+            ]
             if ids:
                 return ids
         return []

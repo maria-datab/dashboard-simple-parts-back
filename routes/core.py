@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from flask import Blueprint, jsonify, request, send_file
+from werkzeug.datastructures import FileStorage
 
 import config
 from boundary_detection import read_embedded_geometry
@@ -356,6 +357,32 @@ def hops_solve():
     payload, err = _solve_hops(upload, run_nesting=_parse_run_nesting())
     if err:
         return err
+    return jsonify(payload)
+
+
+@bp.post("/api/jobs/<job_id>/nest-unassigned")
+def nest_unassigned_job(job_id):
+    unassigned_path = os.path.join(JOBS_DIR, job_id, "output", "unassigned.dxf")
+    if not os.path.isfile(unassigned_path):
+        return jsonify({"error": "Unassigned DXF not found"}), 404
+
+    upload = FileStorage(
+        stream=BytesIO(Path(unassigned_path).read_bytes()),
+        filename="unassigned.dxf",
+    )
+    payload, err = _solve_hops(upload, run_nesting=True)
+    if err:
+        return err
+    if (
+        payload.get("unassignedIds")
+        or payload.get("hasUnassignedDxf")
+        or payload.get("unassignedMeshes3d")
+    ):
+        return jsonify({
+            "error": "Parts still could not be fit into sheet",
+            "unassignedIds": payload.get("unassignedIds") or [],
+            "unassignedReasons": payload.get("unassignedReasons") or [],
+        }), 409
     return jsonify(payload)
 
 
