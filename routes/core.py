@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from flask import Blueprint, jsonify, request, send_file
+from werkzeug.datastructures import FileStorage
 
 import config
 from boundary_detection import read_embedded_geometry
@@ -356,6 +357,69 @@ def hops_solve():
     payload, err = _solve_hops(upload, run_nesting=_parse_run_nesting())
     if err:
         return err
+    return jsonify(payload)
+
+
+@bp.post("/api/jobs/<job_id>/nest-unassigned")
+def nest_unassigned_job(job_id):
+    unassigned_path = os.path.join(JOBS_DIR, job_id, "output", "unassigned.dxf")
+    if not os.path.isfile(unassigned_path):
+        return jsonify({"error": "Unassigned DXF not found"}), 404
+
+    file_bytes = Path(unassigned_path).read_bytes()
+    # #region agent log
+    try:
+        import json as _json
+        _log_path = Path(__file__).resolve().parents[2] / "debug-76ba7f.log"
+        with _log_path.open("a", encoding="utf-8") as _lf:
+            _lf.write(_json.dumps({"sessionId": "76ba7f", "runId": "pre-fix", "hypothesisId": "C", "location": "core.py:nest_unassigned_job:entry", "message": "leftover nest backend entry", "data": {"primaryJobId": job_id, "unassignedPath": unassigned_path, "fileBytes": len(file_bytes), "sheetWidth": request.form.get("sheetWidth"), "sheetHeight": request.form.get("sheetHeight"), "sheetThickness": request.form.get("sheetThickness"), "geometryMode": request.form.get("geometryMode"), "formKeys": list(request.form.keys())}, "timestamp": int(__import__("time").time() * 1000)}) + "\n")
+    except Exception:
+        pass
+    # #endregion
+    upload = FileStorage(
+        stream=BytesIO(file_bytes),
+        filename="unassigned.dxf",
+    )
+    payload, err = _solve_hops(upload, run_nesting=True)
+    if err:
+        # #region agent log
+        try:
+            import json as _json
+            _log_path = Path(__file__).resolve().parents[2] / "debug-76ba7f.log"
+            _status = err[1] if isinstance(err, tuple) and len(err) > 1 else None
+            with _log_path.open("a", encoding="utf-8") as _lf:
+                _lf.write(_json.dumps({"sessionId": "76ba7f", "runId": "pre-fix", "hypothesisId": "D", "location": "core.py:nest_unassigned_job:solve_err", "message": "leftover nest _solve_hops error", "data": {"status": _status}, "timestamp": int(__import__("time").time() * 1000)}) + "\n")
+        except Exception:
+            pass
+        # #endregion
+        return err
+    unassigned_ids = payload.get("unassignedIds") or []
+    # Ignore GH quantity-only tokens like "(x)" / "(x2)" with no part name.
+    meaningful_unassigned_ids = [
+        id_value
+        for id_value in unassigned_ids
+        if str(id_value).strip()
+        and not re.fullmatch(r"\(x\d*\)", str(id_value).strip(), flags=re.IGNORECASE)
+    ]
+    # #region agent log
+    try:
+        import json as _json
+        _log_path = Path(__file__).resolve().parents[2] / "debug-76ba7f.log"
+        with _log_path.open("a", encoding="utf-8") as _lf:
+            _lf.write(_json.dumps({"sessionId": "76ba7f", "runId": "post-fix", "hypothesisId": "E", "location": "core.py:nest_unassigned_job:after_solve", "message": "leftover nest solve result", "data": {"newJobId": payload.get("jobId"), "unassignedIds": unassigned_ids, "meaningfulUnassignedIds": meaningful_unassigned_ids, "unassignedReasons": payload.get("unassignedReasons") or [], "hasUnassignedDxf": payload.get("hasUnassignedDxf"), "hasDxfText": bool(payload.get("dxfText")), "dxfTextLen": len(payload.get("dxfText") or ""), "branchCount": (payload.get("routing") or {}).get("branchCount"), "assignedMeshesLen": len(payload.get("assignedMeshes3d") or []), "unassignedMeshesLen": len(payload.get("unassignedMeshes3d") or []), "willReject": bool(meaningful_unassigned_ids or payload.get("hasUnassignedDxf") or payload.get("unassignedMeshes3d"))}, "timestamp": int(__import__("time").time() * 1000)}) + "\n")
+    except Exception:
+        pass
+    # #endregion
+    if (
+        meaningful_unassigned_ids
+        or payload.get("hasUnassignedDxf")
+        or payload.get("unassignedMeshes3d")
+    ):
+        return jsonify({
+            "error": "Parts still could not be fit into sheet",
+            "unassignedIds": meaningful_unassigned_ids or unassigned_ids,
+            "unassignedReasons": payload.get("unassignedReasons") or [],
+        }), 409
     return jsonify(payload)
 
 
