@@ -1,6 +1,7 @@
 # Rhino.Compute client for simple-parts-summon2d-nesting (flatten, nest, merge to 2D DXF).
 
 import json
+import re
 import threading
 from contextlib import nullcontext
 from pathlib import Path
@@ -610,7 +611,12 @@ class ComputeService:
                     payload, param_name
                 )
             ]
-            ids = [id_value for id_value in ids if id_value]
+            # Drop GH quantity-only phantoms like "(x)" / "(x2)" with no part name.
+            ids = [
+                id_value
+                for id_value in ids
+                if id_value and not re.fullmatch(r"\(x\d*\)", id_value, flags=re.IGNORECASE)
+            ]
             if ids:
                 return ids
         return []
