@@ -1,46 +1,47 @@
-import os
+"""
+Simple-parts backend configuration.
+
+Loads this repo's `.env` (SIMPLE_PARTS_* / shared ANTHROPIC_API_KEY).
+Shared helpers come from the `dashboard-back` package (`shared.*`).
+"""
+
 from pathlib import Path
 
 from dotenv import load_dotenv
-
-load_dotenv()
+from shared.config_helpers import env_bool, env_float, env_int, env_str
 
 _BACK_DIR = Path(__file__).resolve().parent
+load_dotenv(_BACK_DIR / ".env")
 
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+ANTHROPIC_API_KEY = env_str("ANTHROPIC_API_KEY") or None
 
-PORT = int(os.getenv("PORT", "5001"))
-FLASK_HOST = os.getenv("FLASK_HOST", "127.0.0.1")
-FLASK_DEBUG = os.getenv("FLASK_DEBUG", "1").lower() in ("1", "true", "yes")
+PORT = env_int("SIMPLE_PARTS_PORT", 5001)
+FLASK_HOST = env_str("SIMPLE_PARTS_FLASK_HOST", "127.0.0.1")
+FLASK_DEBUG = env_bool("SIMPLE_PARTS_FLASK_DEBUG", True)
 
-SCAN_TARGET_LONG_EDGE = int(os.getenv("SCAN_TARGET_LONG_EDGE", "1568"))
-SCAN_MIN_LONG_EDGE = int(os.getenv("SCAN_MIN_LONG_EDGE", "1200"))
-SCAN_ENHANCE_CONTRAST = os.getenv("SCAN_ENHANCE_CONTRAST", "true").lower() in (
-    "1",
-    "true",
-    "yes",
-)
+SCAN_TARGET_LONG_EDGE = env_int("SIMPLE_PARTS_SCAN_TARGET_LONG_EDGE", 1568)
+SCAN_MIN_LONG_EDGE = env_int("SIMPLE_PARTS_SCAN_MIN_LONG_EDGE", 1200)
+SCAN_ENHANCE_CONTRAST = env_bool("SIMPLE_PARTS_SCAN_ENHANCE_CONTRAST", True)
 
-RUN_LOCALLY = os.getenv("RUN_LOCALLY", "true").lower() in ("1", "true", "yes")
+RUN_LOCALLY = env_bool("SIMPLE_PARTS_RUN_LOCALLY", True)
 
 if RUN_LOCALLY:
-    COMPUTE_BASE_URL = os.getenv(
-        "COMPUTE_BASE_URL_LOCAL", "http://127.0.0.1:5000"
+    COMPUTE_BASE_URL = env_str(
+        "SIMPLE_PARTS_COMPUTE_BASE_URL_LOCAL", "http://127.0.0.1:5000"
     ).rstrip("/")
-    COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_LOCAL", "")
+    COMPUTE_API_KEY = env_str("SIMPLE_PARTS_COMPUTE_API_KEY_LOCAL", "")
 else:
-    COMPUTE_BASE_URL = os.getenv(
-        "COMPUTE_BASE_URL_PROD", "http://13.63.222.45"
+    COMPUTE_BASE_URL = env_str(
+        "SIMPLE_PARTS_COMPUTE_BASE_URL_PROD", "http://13.63.222.45"
     ).rstrip("/")
-    COMPUTE_API_KEY = os.getenv("COMPUTE_API_KEY_PROD", "")
+    COMPUTE_API_KEY = env_str("SIMPLE_PARTS_COMPUTE_API_KEY_PROD", "")
 
-COMPUTE_TIMEOUT_SECONDS = float(os.getenv("COMPUTE_TIMEOUT_SECONDS", "180"))
+COMPUTE_TIMEOUT_SECONDS = env_float("SIMPLE_PARTS_COMPUTE_TIMEOUT_SECONDS", 180.0)
 
 # Directory on the Rhino.Compute host for CSV export when RUN_LOCALLY=false.
 # Forward slashes only — GH may treat this as regex on Windows paths.
 COMPUTE_CSV_TEMP_BASE = (
-    os.getenv("COMPUTE_CSV_TEMP_BASE", "C:/Temp/simple-parts-nesting")
-    .strip()
+    env_str("SIMPLE_PARTS_COMPUTE_CSV_TEMP_BASE", "C:/Temp/simple-parts-nesting")
     .rstrip("/\\")
     .replace("\\", "/")
 )
@@ -53,8 +54,17 @@ def nest_csv_folder(job_id: str, local_output_dir: Path | str) -> str:
     job = str(job_id).strip()
     return f"{COMPUTE_CSV_TEMP_BASE}/{job}" if job else COMPUTE_CSV_TEMP_BASE
 
-DEFINITIONS_DIR = _BACK_DIR / os.getenv("DEFINITIONS_DIR", "definitions")
-DEFAULT_DEFINITION_ID = os.getenv("DEFAULT_DEFINITION_ID", "simple-parts-summon2d-nesting")
+
+_definitions_raw = env_str("SIMPLE_PARTS_DEFINITIONS_DIR", "definitions")
+_definitions_path = Path(_definitions_raw)
+DEFINITIONS_DIR = (
+    _definitions_path
+    if _definitions_path.is_absolute()
+    else _BACK_DIR / _definitions_path
+)
+DEFAULT_DEFINITION_ID = env_str(
+    "SIMPLE_PARTS_DEFAULT_DEFINITION_ID", "simple-parts-summon2d-nesting"
+)
 
 SUMMON_FILE_PARAM = "serialized_file"
 SUMMON_FILENAME_PARAM = "file_name"

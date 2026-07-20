@@ -10,6 +10,7 @@ anthropic = "*"
 python-dotenv = "*"
 pytest = "*"
 matplotlib = "*"
+dashboard-back = {editable = true, path = "../dashboard-back"}
 
 [dev-packages]
 pytest = "*"
